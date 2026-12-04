@@ -4,7 +4,7 @@ QShrink minimizes QCI circuits while preserving a caller-defined failure oracle.
 
 ## Current status
 
-<https://github.com/quantulate-x/qshrink/actions/runs/47319922639> — Rust CI passes format, Clippy, and all-target tests (14 unit tests plus one differential integration test, including a property-based QCI core generator).
+<https://github.com/quantulate-x/qshrink/actions/runs/47320141578> — Rust CI passes format, Clippy, and all-target tests (14 unit tests plus one differential integration test, including a property-based QCI core generator).
 
 A sample regression fixture is available at [fixtures/differential/qsim-injected-mismatch.toml](fixtures/differential/qsim-injected-mismatch.toml).
 
