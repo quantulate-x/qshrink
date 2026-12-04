@@ -1,0 +1,61 @@
+format = "quantulate-x.qshrink-regression"
+format_version = 1
+description = "Test-only injected mismatch between QSim trajectory and stabilizer adapters."
+
+[tools]
+qci_ir_version = "1.0"
+qci_revision = "b2e271783bd74fdbdab45001892e1e78ffbc14de"
+qsim_version = "0.1.0"
+qsim_revision = "251b7bd139fe17531d204d025a7e97f5358f8c30"
+qshrink_version = "0.1.0"
+
+[oracle]
+id = "qsim.reference.trajectory vs qsim.cpu.stabilizer"
+version = "qsim-differential-test-v1"
+shots = 64
+seed = 5869454211439861075
+max_total_variation_distance = 0.0
+inject_x_measurement_fault = true
+
+[expected]
+status = "one_minimal"
+original_total_variation_distance = 1.0
+minimized_total_variation_distance = 1.0
+
+[original]
+ir_version = "1.0"
+num_qubits = 1
+num_clbits = 1
+required_features = []
+optional_features = []
+
+[[original.operations]]
+kind = "gate"
+gate = "X"
+targets = [0]
+params = []
+controls = []
+
+[[original.operations]]
+kind = "measure"
+qubit = 0
+target = 0
+
+[expected_minimal]
+ir_version = "1.0"
+num_qubits = 1
+num_clbits = 1
+required_features = []
+optional_features = []
+
+[[expected_minimal.operations]]
+kind = "gate"
+gate = "X"
+targets = [0]
+params = []
+controls = []
+
+[[expected_minimal.operations]]
+kind = "measure"
+qubit = 0
+target = 0
