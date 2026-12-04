@@ -293,7 +293,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
         baseline == OracleOutcome::Fail,
     );
 
-    match baseline {
+    match &baseline {
         OracleOutcome::Pass => {
             return Ok(finish(
                 original,
@@ -310,7 +310,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
                 original,
                 original_fingerprint,
                 Some(baseline.clone()),
-                Some(baseline),
+                Some(baseline.clone()),
                 CompletionStatus::BaselineInconclusive,
                 TerminationReason::BaselineInconclusive,
                 state,
@@ -323,8 +323,8 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
     let mut last_outcome = OracleOutcome::Fail;
 
     if state.config.operators.operation_deletion {
-        match reduce_ranges(&mut state, current) {
-            Ok(reduced) => current = reduced,
+        match reduce_ranges(&mut state, &mut current) {
+            Ok(()) => {}
             Err(reason) => {
                 return Ok(finish(
                     current,
@@ -343,6 +343,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
     loop {
         let mut changed = false;
 
+        let mut unresolved = false;
         if state.config.operators.operation_deletion {
             for index in 0..current.operations.len() {
                 let mut candidate = current.clone();
@@ -358,7 +359,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
                         break;
                     }
                     Ok(OracleOutcome::Pass) => {}
-                    Ok(OracleOutcome::Inconclusive { .. }) => {}
+                    Ok(OracleOutcome::Inconclusive { .. }) => unresolved = true,
                     Err(reason) => {
                         return Ok(finish(
                             current,
@@ -378,7 +379,6 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
         }
 
         if state.config.operators.unused_qubit_removal {
-            let mut unresolved = false;
             for qubit in 0..current.num_qubits {
                 if is_qubit_referenced(&current, qubit) {
                     continue;
@@ -412,8 +412,10 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
             if changed {
                 continue;
             }
-            if unresolved {
-                return Ok(finish(
+        }
+
+        if unresolved {
+            return Ok(finish(
                     current,
                     original_fingerprint,
                     Some(OracleOutcome::Fail),
@@ -443,13 +445,13 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
 
 fn reduce_ranges(
     state: &mut RunState<'_>,
-    mut current: Circuit,
-) -> Result<Circuit, StopReason> {
+    current: &mut Circuit,
+) -> Result<(), StopReason> {
     let mut granularity = 2usize;
     loop {
         let count = current.operations.len();
         if count < 2 {
-            return Ok(current);
+            return Ok(());
         }
         granularity = granularity.min(count).max(2);
         let chunk_size = count.div_ceil(granularity);
@@ -464,7 +466,7 @@ fn reduce_ranges(
                 ReductionKind::DeleteRange { start, end },
             )? == OracleOutcome::Fail
             {
-                current = candidate;
+                *current = candidate;
                 granularity = granularity.saturating_sub(1).max(2);
                 reduced = true;
                 break;
@@ -475,7 +477,7 @@ fn reduce_ranges(
             continue;
         }
         if granularity >= count {
-            return Ok(current);
+            return Ok(());
         }
         granularity = (granularity * 2).min(count);
     }
@@ -772,7 +774,13 @@ mod tests {
             qubits: vec![],
             op_id: None,
         });
-        let mut oracle = |_candidate: &Circuit| OracleOutcome::Fail;
+        let mut oracle = |candidate: &Circuit| {
+            if candidate.operations.iter().any(|operation| matches!(operation, Operation::Barrier { qubits, .. } if qubits.is_empty())) {
+                OracleOutcome::Fail
+            } else {
+                OracleOutcome::Pass
+            }
+        };
         let result = run(&circuit, &mut oracle);
         assert_eq!(result.status, CompletionStatus::OneMinimal);
         assert_eq!(result.circuit.num_qubits, 2);
