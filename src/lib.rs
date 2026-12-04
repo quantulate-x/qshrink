@@ -873,10 +873,11 @@ mod tests {
     #[test]
     fn inconclusive_retries_are_counted_in_oracle_call_budget() {
         let circuit = Circuit::new(0);
-        let mut calls = 0usize;
-        let mut oracle = |_candidate: &Circuit| {
-            calls += 1;
-            if calls == 1 {
+        let calls = std::cell::Cell::new(0usize);
+        let oracle = |_candidate: &Circuit| {
+            let next = calls.get() + 1;
+            calls.set(next);
+            if next == 1 {
                 OracleOutcome::Inconclusive {
                     reason: "retry".into(),
                 }
@@ -895,8 +896,7 @@ mod tests {
             cancellation: None,
         })
         .unwrap();
-        drop(oracle);
-        assert_eq!(calls, 2);
+        assert_eq!(calls.get(), 2);
         assert_eq!(result.status, CompletionStatus::OneMinimal);
         assert_eq!(result.oracle_calls, 2);
     }
