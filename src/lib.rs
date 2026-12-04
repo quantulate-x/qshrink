@@ -916,10 +916,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(result.status, CompletionStatus::Incomplete);
-        assert_eq!(
-            result.termination_reason,
-            TerminationReason::WallTimeBudget
-        );
+        assert_eq!(result.termination_reason, TerminationReason::WallTimeBudget);
         assert_eq!(result.oracle_calls, 0);
     }
 
