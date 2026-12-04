@@ -28,12 +28,7 @@ impl DifferentialAdapter for QSimTrajectoryAdapter {
         "qsim.reference.trajectory"
     }
 
-    fn run(
-        &self,
-        circuit: &Circuit,
-        shots: usize,
-        seed: u64,
-    ) -> Result<Distribution, String> {
+    fn run(&self, circuit: &Circuit, shots: usize, seed: u64) -> Result<Distribution, String> {
         let inject_fault = self.inject_x_measurement_fault
             && circuit.operations.iter().any(
                 |operation| matches!(operation, Operation::Gate(gate) if gate.gate == Gate::X),
@@ -90,9 +85,7 @@ fn total_variation_distance(left: &Distribution, right: &Distribution) -> f64 {
     0.5 * keys
         .into_iter()
         .map(|key| {
-            (left.get(key).copied().unwrap_or(0.0)
-                - right.get(key).copied().unwrap_or(0.0))
-            .abs()
+            (left.get(key).copied().unwrap_or(0.0) - right.get(key).copied().unwrap_or(0.0)).abs()
         })
         .sum::<f64>()
 }
@@ -186,6 +179,10 @@ fn qsim_differential_mismatch_is_reduced_to_a_minimal_regression_case() {
     ));
     assert!(matches!(
         result.circuit.operations[1],
-        Operation::Measure { qubit: 0, target: 0, .. }
+        Operation::Measure {
+            qubit: 0,
+            target: 0,
+            ..
+        }
     ));
 }
