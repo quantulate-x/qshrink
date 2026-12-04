@@ -151,6 +151,24 @@ fn strings(value: &toml::Value) -> Vec<String> {
         .collect()
 }
 
+fn distribution(value: &toml::Value) -> Distribution {
+    value
+        .as_array()
+        .expect("distribution must be an array")
+        .iter()
+        .map(|entry| {
+            let bits = required(entry, "classical_bits")
+                .as_array()
+                .expect("classical_bits must be an array")
+                .iter()
+                .map(|bit| bit.as_bool().expect("classical bit must be boolean"))
+                .collect();
+            let probability = number(required(entry, "probability"));
+            (bits, probability)
+        })
+        .collect()
+}
+
 fn gate(value: &str) -> Gate {
     match value {
         "I" => Gate::I,
@@ -299,6 +317,18 @@ fn qsim_differential_fixture_reproduces_and_shrinks_a_mismatch() {
         "251b7bd139fe17531d204d025a7e97f5358f8c30"
     );
     assert_eq!(string(required(tools, "qshrink_version")), "0.1.0");
+    assert_eq!(
+        string(required(tools, "qshrink_revision")),
+        "5950fd0e67b919b9d649ca3eb763fdcc6e09066e"
+    );
+
+    let environment = required(&fixture, "environment");
+    assert_eq!(string(required(environment, "rustc_version")), "1.100.1");
+    assert_eq!(
+        string(required(environment, "target")),
+        "x86_64-unknown-linux-gnu"
+    );
+    assert_eq!(string(required(environment, "runner_image")), "ubuntu-latest");
 
     let original = circuit(required(&fixture, "original"));
     let expected_minimal = circuit(required(&fixture, "expected_minimal"));
@@ -324,6 +354,28 @@ fn qsim_differential_fixture_reproduces_and_shrinks_a_mismatch() {
 
     let original_left = trajectory.run(&original, shots, seed).unwrap();
     let original_right = stabilizer.run(&original, shots, seed).unwrap();
+    let diagnostics = required(&fixture, "diagnostics");
+    assert_eq!(
+        string(required(diagnostics, "kind")),
+        "measurement_distribution_mismatch"
+    );
+    assert_eq!(
+        string(required(diagnostics, "left_adapter")),
+        trajectory.id()
+    );
+    assert_eq!(
+        string(required(diagnostics, "right_adapter")),
+        stabilizer.id()
+    );
+    assert_eq!(
+        original_left,
+        distribution(required(diagnostics, "left_distribution"))
+    );
+    assert_eq!(
+        original_right,
+        distribution(required(diagnostics, "right_distribution"))
+    );
+
     let original_tvd = total_variation_distance(&original_left, &original_right);
     assert_eq!(
         original_tvd,
