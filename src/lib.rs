@@ -968,6 +968,83 @@ mod tests {
         assert!(matches!(result, Err(ShrinkError::InvalidInput(_))));
     }
 
+    proptest::proptest! {
+        #[test]
+        fn generated_qci_core_circuits_shrink_to_the_preserved_failure(
+            num_qubits in 1u32..8,
+            generated_ops in proptest::collection::vec((0u8..4, 0u8..7, any::<u32>()), 0..32),
+            sentinel_qubit in any::<u32>(),
+        ) {
+            use proptest::prelude::*;
+
+            let sentinel = sentinel_qubit % num_qubits;
+            let mut circuit = Circuit::new(num_qubits);
+            circuit.num_clbits = 1;
+
+            for (operation_kind, gate_kind, raw_qubit) in generated_ops {
+                let qubit = raw_qubit % num_qubits;
+                match operation_kind {
+                    0 => {
+                        let gate = match gate_kind {
+                            0 => Gate::I,
+                            1 => Gate::X,
+                            2 => Gate::Y,
+                            3 => Gate::Z,
+                            4 => Gate::H,
+                            5 => Gate::S,
+                            _ => Gate::Sdg,
+                        };
+                        circuit.operations.push(Operation::Gate(GateOperation::new(gate, vec![qubit])));
+                    }
+                    1 => circuit.operations.push(Operation::Measure {
+                        qubit,
+                        target: 0,
+                        op_id: None,
+                    }),
+                    2 => circuit.operations.push(Operation::Reset {
+                        qubit,
+                        op_id: None,
+                    }),
+                    _ => circuit.operations.push(Operation::Barrier {
+                        qubits: vec![qubit],
+                        op_id: None,
+                    }),
+                }
+            }
+
+            circuit.operations.push(Operation::Gate(GateOperation::new(Gate::T, vec![sentinel])));
+            prop_assert!(circuit.validate().is_ok());
+
+            let mut oracle = |candidate: &Circuit| {
+                if candidate.operations.iter().any(|operation| {
+                    matches!(operation, Operation::Gate(gate) if gate.gate == Gate::T)
+                }) {
+                    OracleOutcome::Fail
+                } else {
+                    OracleOutcome::Pass
+                }
+            };
+            let result = shrink(ShrinkRequest {
+                circuit: &circuit,
+                oracle: &mut oracle,
+                config: ShrinkConfig::default(),
+                cancellation: None,
+            }).expect("generated QCI circuit must be accepted");
+
+            prop_assert_eq!(result.status, CompletionStatus::OneMinimal);
+            prop_assert!(result.circuit.validate().is_ok());
+            prop_assert_eq!(result.circuit.num_qubits, 1);
+            prop_assert_eq!(result.circuit.operations.len(), 1);
+            match &result.circuit.operations[0] {
+                Operation::Gate(gate) => {
+                    prop_assert_eq!(gate.gate, Gate::T);
+                    prop_assert_eq!(gate.targets, vec![0]);
+                }
+                _ => prop_assert!(false, "the sentinel T gate must remain"),
+            }
+        }
+    }
+
     #[test]
     fn fingerprint_preserves_target_order_and_parameters() {
         let mut left = Circuit::new(2);
