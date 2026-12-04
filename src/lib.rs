@@ -289,6 +289,9 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
         CandidateOutcome::Oracle(baseline.clone()),
         baseline == OracleOutcome::Fail,
     );
+    if matches!(baseline, OracleOutcome::Inconclusive { .. }) {
+        state.inconclusive_candidates += 1;
+    }
 
     match &baseline {
         OracleOutcome::Pass => {
@@ -419,7 +422,6 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
                     state,
                 ));
             }
-        }
 
         break;
     }
@@ -428,7 +430,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
         current,
         original_fingerprint,
         Some(OracleOutcome::Fail),
-        Some(last_outcome),
+        Some(OracleOutcome::Fail),
         CompletionStatus::OneMinimal,
         TerminationReason::Completed,
         state,
