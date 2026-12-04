@@ -8,6 +8,12 @@ qci_revision = "b2e271783bd74fdbdab45001892e1e78ffbc14de"
 qsim_version = "0.1.0"
 qsim_revision = "251b7bd139fe17531d204d025a7e97f5358f8c30"
 qshrink_version = "0.1.0"
+qshrink_revision = "5950fd0e67b919b9d649ca3eb763fdcc6e09066e"
+
+[environment]
+rustc_version = "1.100.1"
+target = "x86_64-unknown-linux-gnu"
+runner_image = "ubuntu-latest"
 
 [oracle]
 id = "qsim.reference.trajectory vs qsim.cpu.stabilizer"
@@ -21,6 +27,14 @@ inject_x_measurement_fault = true
 status = "one_minimal"
 original_total_variation_distance = 1.0
 minimized_total_variation_distance = 1.0
+
+[diagnostics]
+kind = "measurement_distribution_mismatch"
+left_adapter = "qsim.reference.trajectory"
+right_adapter = "qsim.cpu.stabilizer"
+summary = "The injected trajectory adapter reports classical bit 0 as false while the stabilizer backend reports true."
+left_distribution = [{ classical_bits = [false], probability = 1.0 }]
+right_distribution = [{ classical_bits = [true], probability = 1.0 }]
 
 [original]
 ir_version = "1.0"
