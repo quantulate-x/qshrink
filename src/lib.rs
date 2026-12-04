@@ -1037,7 +1037,7 @@ mod tests {
             match &result.circuit.operations[0] {
                 Operation::Gate(gate) => {
                     prop_assert_eq!(gate.gate, Gate::T);
-                    prop_assert_eq!(gate.targets, vec![0]);
+                    prop_assert_eq!(gate.targets.as_slice(), &[0]);
                 }
                 _ => prop_assert!(false, "the sentinel T gate must remain"),
             }
