@@ -11,12 +11,7 @@ type Distribution = BTreeMap<Vec<bool>, f64>;
 
 trait DifferentialAdapter {
     fn id(&self) -> &'static str;
-    fn run(
-        &self,
-        circuit: &Circuit,
-        shots: usize,
-        seed: u64,
-    ) -> Result<Distribution, String>;
+    fn run(&self, circuit: &Circuit, shots: usize, seed: u64) -> Result<Distribution, String>;
 }
 
 struct QSimTrajectoryAdapter {
@@ -58,12 +53,7 @@ impl DifferentialAdapter for QSimStabilizerAdapter {
         "qsim.cpu.stabilizer"
     }
 
-    fn run(
-        &self,
-        circuit: &Circuit,
-        shots: usize,
-        seed: u64,
-    ) -> Result<Distribution, String> {
+    fn run(&self, circuit: &Circuit, shots: usize, seed: u64) -> Result<Distribution, String> {
         let result = StabilizerSimulator::run_shots_counts(circuit, shots, seed)
             .map_err(|error| error.to_string())?;
         Ok(normalize(result.counts, result.shots))
