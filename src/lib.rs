@@ -872,7 +872,7 @@ mod tests {
     fn inconclusive_retries_are_counted_in_oracle_call_budget() {
         let circuit = Circuit::new(0);
         let calls = std::cell::Cell::new(0usize);
-        let oracle = |_candidate: &Circuit| {
+        let mut oracle = |_candidate: &Circuit| {
             let next = calls.get() + 1;
             calls.set(next);
             if next == 1 {
