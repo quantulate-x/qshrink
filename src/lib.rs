@@ -449,15 +449,15 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
 
         if unresolved {
             return Ok(finish(
-                    current,
-                    original_fingerprint,
-                    Some(OracleOutcome::Fail),
-                    Some(OracleOutcome::Fail),
-                    CompletionStatus::Incomplete,
-                    TerminationReason::InconclusiveDuringFinalCheck,
-                    state,
-                ));
-            }
+                current,
+                original_fingerprint,
+                Some(OracleOutcome::Fail),
+                Some(OracleOutcome::Fail),
+                CompletionStatus::Incomplete,
+                TerminationReason::InconclusiveDuringFinalCheck,
+                state,
+            ));
+        }
 
         break;
     }
