@@ -4,7 +4,7 @@ QShrink minimizes QCI circuits while preserving a caller-defined failure oracle.
 
 ## Current status
 
-<https://github.com/quantulate-x/qshrink/actions/runs/47317413379> — Rust CI passes format, Clippy, and all-target tests (13 unit tests).
+<https://github.com/quantulate-x/qshrink/actions/runs/47317909909> — Rust CI passes format, Clippy, and all-target tests (14 test functions, including a property-based QCI core generator).
 
 The initial implementation targets the QCI 1.0 straight-line core only:
 
@@ -13,7 +13,7 @@ The initial implementation targets the QCI 1.0 straight-line core only:
 - `Reset`
 - `Barrier`
 
-It provides sequential oracle evaluation, operation/range deletion, unused-qubit removal, SHA-256 circuit fingerprints, optional trace output, call/time budgets, cooperative cancellation, and explicit 1-minimal versus incomplete status.
+It provides sequential oracle evaluation, operation/range deletion, unused-qubit removal, SHA-256 circuit fingerprints, optional trace output, call/time budgets, cooperative cancellation, and explicit 1-minimal versus incomplete status. Its property-based test generator exercises Gate, Measure, Reset, and Barrier circuits.
 
 QShrink does not execute circuits. The caller supplies a `FailureOracle`; QShrink does not depend on QSim.
 
