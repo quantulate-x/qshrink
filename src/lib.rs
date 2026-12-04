@@ -207,6 +207,19 @@ impl RunState<'_> {
             }
             self.oracle_calls += 1;
             let outcome = self.oracle.evaluate(candidate);
+            if self
+                .cancellation
+                .is_some_and(|flag| flag.load(Ordering::Relaxed))
+            {
+                return Err(StopReason::Cancelled);
+            }
+            if self
+                .config
+                .wall_time_limit
+                .is_some_and(|limit| self.started.elapsed() >= limit)
+            {
+                return Err(StopReason::WallTimeBudget);
+            }
             if !matches!(outcome, OracleOutcome::Inconclusive { .. })
                 || attempt == self.config.inconclusive_retries
             {
