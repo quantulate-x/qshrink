@@ -328,7 +328,10 @@ fn qsim_differential_fixture_reproduces_and_shrinks_a_mismatch() {
         string(required(environment, "target")),
         "x86_64-unknown-linux-gnu"
     );
-    assert_eq!(string(required(environment, "runner_image")), "ubuntu-latest");
+    assert_eq!(
+        string(required(environment, "runner_image")),
+        "ubuntu-latest"
+    );
 
     let original = circuit(required(&fixture, "original"));
     let expected_minimal = circuit(required(&fixture, "expected_minimal"));
