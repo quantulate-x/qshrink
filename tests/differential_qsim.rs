@@ -78,8 +78,7 @@ fn total_variation_distance(left: &Distribution, right: &Distribution) -> f64 {
     0.5 * keys
         .into_iter()
         .map(|key| {
-            (left.get(key).copied().unwrap_or(0.0) - right.get(key).copied().unwrap_or(0.0))
-                .abs()
+            (left.get(key).copied().unwrap_or(0.0) - right.get(key).copied().unwrap_or(0.0)).abs()
         })
         .sum::<f64>()
 }
@@ -120,7 +119,9 @@ impl FailureOracle for DifferentialOracle<'_> {
 }
 
 fn required<'a>(value: &'a toml::Value, key: &str) -> &'a toml::Value {
-    value.get(key).unwrap_or_else(|| panic!("missing fixture key: {key}"))
+    value
+        .get(key)
+        .unwrap_or_else(|| panic!("missing fixture key: {key}"))
 }
 
 fn string(value: &toml::Value) -> &str {
@@ -253,7 +254,9 @@ fn circuit(value: &toml::Value) -> Circuit {
         circuit.operations.push(parsed);
     }
 
-    circuit.validate().expect("fixture circuit must be valid QCI");
+    circuit
+        .validate()
+        .expect("fixture circuit must be valid QCI");
     circuit
 }
 
@@ -274,9 +277,10 @@ fn configuration_fingerprint(
 
 #[test]
 fn qsim_differential_fixture_reproduces_and_shrinks_a_mismatch() {
-    let fixture: toml::Value =
-        toml::from_str(include_str!("../fixtures/differential/qsim-injected-mismatch.toml"))
-            .expect("regression fixture must parse as TOML");
+    let fixture: toml::Value = toml::from_str(include_str!(
+        "../fixtures/differential/qsim-injected-mismatch.toml"
+    ))
+    .expect("regression fixture must parse as TOML");
     assert_eq!(
         string(required(&fixture, "format")),
         "quantulate-x.qshrink-regression"
@@ -310,7 +314,10 @@ fn qsim_differential_fixture_reproduces_and_shrinks_a_mismatch() {
     let original_tvd = total_variation_distance(&original_left, &original_right);
     assert_eq!(
         original_tvd,
-        number(required(required(&fixture, "expected"), "original_total_variation_distance"))
+        number(required(
+            required(&fixture, "expected"),
+            "original_total_variation_distance"
+        ))
     );
     assert_eq!(oracle.evaluate(&original), OracleOutcome::Fail);
 
@@ -322,7 +329,10 @@ fn qsim_differential_fixture_reproduces_and_shrinks_a_mismatch() {
                 id: string(required(oracle_config, "id")).to_owned(),
                 version: string(required(oracle_config, "version")).to_owned(),
                 configuration_fingerprint: Some(configuration_fingerprint(
-                    shots, seed, max_tvd, inject_fault,
+                    shots,
+                    seed,
+                    max_tvd,
+                    inject_fault,
                 )),
             }),
             ..ShrinkConfig::default()
@@ -331,7 +341,10 @@ fn qsim_differential_fixture_reproduces_and_shrinks_a_mismatch() {
     })
     .expect("the differential test circuit is valid");
 
-    assert_eq!(string(required(required(&fixture, "expected"), "status")), "one_minimal");
+    assert_eq!(
+        string(required(required(&fixture, "expected"), "status")),
+        "one_minimal"
+    );
     assert_eq!(result.status, CompletionStatus::OneMinimal);
     assert_eq!(result.final_outcome, Some(OracleOutcome::Fail));
     assert_eq!(result.circuit, expected_minimal);
@@ -340,7 +353,10 @@ fn qsim_differential_fixture_reproduces_and_shrinks_a_mismatch() {
             &trajectory.run(&result.circuit, shots, seed).unwrap(),
             &stabilizer.run(&result.circuit, shots, seed).unwrap(),
         ),
-        number(required(required(&fixture, "expected"), "minimized_total_variation_distance"))
+        number(required(
+            required(&fixture, "expected"),
+            "minimized_total_variation_distance"
+        ))
     );
     assert_eq!(
         result.config.oracle_metadata.as_ref().unwrap().id,
