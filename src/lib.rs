@@ -289,7 +289,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
         CandidateOutcome::Oracle(baseline.clone()),
         baseline == OracleOutcome::Fail,
     );
-    if matches!(baseline, OracleOutcome::Inconclusive { .. }) {
+    if matches!(&baseline, OracleOutcome::Inconclusive { .. }) {
         state.inconclusive_candidates += 1;
     }
 
