@@ -11,3 +11,4 @@ thiserror = "2"
 
 [dev-dependencies]
 proptest = "1"
+quantulate-x-qsim = { git = "https://github.com/quantulate-x/qsim", rev = "251b7bd139fe17531d204d025a7e97f5358f8c30" }
