@@ -135,6 +135,7 @@ pub struct TraceEntry {
 pub struct ShrinkResult {
     pub circuit: Circuit,
     pub algorithm_version: u32,
+    pub fingerprint_version: u32,
     pub config: ShrinkConfig,
     pub status: CompletionStatus,
     pub termination_reason: TerminationReason,
@@ -583,6 +584,7 @@ fn finish(
     ShrinkResult {
         circuit,
         algorithm_version: SHRINK_ALGORITHM_VERSION,
+        fingerprint_version: FINGERPRINT_VERSION,
         config: state.config,
         status,
         termination_reason,
@@ -847,6 +849,56 @@ mod tests {
         assert_eq!(result.status, CompletionStatus::Incomplete);
         assert_eq!(result.oracle_calls, 1);
         assert_eq!(result.circuit, circuit);
+    }
+
+    #[test]
+    fn cancellation_before_baseline_does_not_call_oracle() {
+        let circuit = Circuit::new(0);
+        let cancellation = AtomicBool::new(true);
+        let mut oracle = |_candidate: &Circuit| -> OracleOutcome {
+            panic!("oracle must not be called after cancellation")
+        };
+        let result = shrink(ShrinkRequest {
+            circuit: &circuit,
+            oracle: &mut oracle,
+            config: ShrinkConfig::default(),
+            cancellation: Some(&cancellation),
+        })
+        .unwrap();
+        assert_eq!(result.status, CompletionStatus::Incomplete);
+        assert_eq!(result.termination_reason, TerminationReason::Cancelled);
+        assert_eq!(result.oracle_calls, 0);
+    }
+
+    #[test]
+    fn inconclusive_retries_are_counted_in_oracle_call_budget() {
+        let circuit = Circuit::new(0);
+        let mut calls = 0usize;
+        let mut oracle = |_candidate: &Circuit| {
+            calls += 1;
+            if calls == 1 {
+                OracleOutcome::Inconclusive {
+                    reason: "retry".into(),
+                }
+            } else {
+                OracleOutcome::Fail
+            }
+        };
+        let result = shrink(ShrinkRequest {
+            circuit: &circuit,
+            oracle: &mut oracle,
+            config: ShrinkConfig {
+                max_oracle_calls: Some(2),
+                inconclusive_retries: 1,
+                ..ShrinkConfig::default()
+            },
+            cancellation: None,
+        })
+        .unwrap();
+        drop(oracle);
+        assert_eq!(calls, 2);
+        assert_eq!(result.status, CompletionStatus::OneMinimal);
+        assert_eq!(result.oracle_calls, 2);
     }
 
     #[test]
