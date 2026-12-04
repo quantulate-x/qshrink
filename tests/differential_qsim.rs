@@ -1,11 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use quantulate_x_qci::{Circuit, Gate, GateOperation, Operation};
+use quantulate_x_qci::{
+    Circuit, Control, Gate, GateOperation, Operation, Parameter, ParameterType,
+};
 use quantulate_x_qshrink::{
     shrink, CompletionStatus, FailureOracle, OracleMetadata, OracleOutcome, ShrinkConfig,
     ShrinkRequest,
 };
 use quantulate_x_qsim::{run_trajectory, StabilizerSimulator};
+use sha2::{Digest, Sha256};
 
 type Distribution = BTreeMap<Vec<bool>, f64>;
 
@@ -75,7 +78,8 @@ fn total_variation_distance(left: &Distribution, right: &Distribution) -> f64 {
     0.5 * keys
         .into_iter()
         .map(|key| {
-            (left.get(key).copied().unwrap_or(0.0) - right.get(key).copied().unwrap_or(0.0)).abs()
+            (left.get(key).copied().unwrap_or(0.0) - right.get(key).copied().unwrap_or(0.0))
+                .abs()
         })
         .sum::<f64>()
 }
@@ -115,43 +119,211 @@ impl FailureOracle for DifferentialOracle<'_> {
     }
 }
 
-#[test]
-fn qsim_differential_mismatch_is_reduced_to_a_minimal_regression_case() {
-    let mut circuit = Circuit::new(1);
-    circuit.num_clbits = 1;
+fn required<'a>(value: &'a toml::Value, key: &str) -> &'a toml::Value {
+    value.get(key).unwrap_or_else(|| panic!("missing fixture key: {key}"))
+}
+
+fn string(value: &toml::Value) -> &str {
+    value.as_str().expect("fixture value must be a string")
+}
+
+fn integer(value: &toml::Value) -> u64 {
+    value
+        .as_integer()
+        .and_then(|value| u64::try_from(value).ok())
+        .expect("fixture value must be a non-negative integer")
+}
+
+fn number(value: &toml::Value) -> f64 {
+    value
+        .as_float()
+        .or_else(|| value.as_integer().map(|value| value as f64))
+        .expect("fixture value must be numeric")
+}
+
+fn strings(value: &toml::Value) -> Vec<String> {
+    value
+        .as_array()
+        .expect("fixture value must be an array")
+        .iter()
+        .map(|value| string(value).to_owned())
+        .collect()
+}
+
+fn gate(value: &str) -> Gate {
+    match value {
+        "I" => Gate::I,
+        "X" => Gate::X,
+        "Y" => Gate::Y,
+        "Z" => Gate::Z,
+        "H" => Gate::H,
+        "S" => Gate::S,
+        "Sdg" => Gate::Sdg,
+        "T" => Gate::T,
+        "Tdg" => Gate::Tdg,
+        "Rx" => Gate::Rx,
+        "Ry" => Gate::Ry,
+        "Rz" => Gate::Rz,
+        "Cz" => Gate::Cz,
+        "Swap" => Gate::Swap,
+        other => panic!("unknown QCI gate in fixture: {other}"),
+    }
+}
+
+fn circuit(value: &toml::Value) -> Circuit {
+    let mut circuit = Circuit::new(integer(required(value, "num_qubits")) as u32);
+    circuit.ir_version = string(required(value, "ir_version")).to_owned();
+    circuit.num_clbits = integer(required(value, "num_clbits")) as u32;
+    circuit.required_features = strings(required(value, "required_features"));
+    circuit.optional_features = strings(required(value, "optional_features"));
+
+    for operation in required(value, "operations")
+        .as_array()
+        .expect("operations must be an array")
+    {
+        let op_id = operation.get("op_id").map(string).map(str::to_owned);
+        let parsed = match string(required(operation, "kind")) {
+            "gate" => {
+                let params = operation
+                    .get("params")
+                    .map(|params| {
+                        params
+                            .as_array()
+                            .expect("params must be an array")
+                            .iter()
+                            .map(|parameter| Parameter {
+                                parameter_type: match string(required(parameter, "type")) {
+                                    "angle_f64_rad" => ParameterType::AngleF64Rad,
+                                    other => panic!("unknown QCI parameter type: {other}"),
+                                },
+                                value: number(required(parameter, "value")),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let controls = operation
+                    .get("controls")
+                    .map(|controls| {
+                        controls
+                            .as_array()
+                            .expect("controls must be an array")
+                            .iter()
+                            .map(|control| Control {
+                                qubit: integer(required(control, "qubit")) as u32,
+                                value: required(control, "value")
+                                    .as_bool()
+                                    .expect("control value must be boolean"),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Operation::Gate(GateOperation {
+                    gate: gate(string(required(operation, "gate"))),
+                    targets: required(operation, "targets")
+                        .as_array()
+                        .expect("targets must be an array")
+                        .iter()
+                        .map(|target| integer(target) as u32)
+                        .collect(),
+                    params,
+                    controls,
+                    op_id,
+                })
+            }
+            "measure" => Operation::Measure {
+                qubit: integer(required(operation, "qubit")) as u32,
+                target: integer(required(operation, "target")) as u32,
+                op_id,
+            },
+            "reset" => Operation::Reset {
+                qubit: integer(required(operation, "qubit")) as u32,
+                op_id,
+            },
+            "barrier" => Operation::Barrier {
+                qubits: required(operation, "qubits")
+                    .as_array()
+                    .expect("barrier qubits must be an array")
+                    .iter()
+                    .map(|qubit| integer(qubit) as u32)
+                    .collect(),
+                op_id,
+            },
+            other => panic!("unknown QCI operation in fixture: {other}"),
+        };
+        circuit.operations.push(parsed);
+    }
+
+    circuit.validate().expect("fixture circuit must be valid QCI");
     circuit
-        .operations
-        .push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
-    circuit.operations.push(Operation::Measure {
-        qubit: 0,
-        target: 0,
-        op_id: None,
-    });
+}
+
+fn configuration_fingerprint(
+    shots: usize,
+    seed: u64,
+    max_total_variation_distance: f64,
+    inject_x_measurement_fault: bool,
+) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    digest.update(b"qshrink-differential-config-v1\0");
+    digest.update((shots as u64).to_le_bytes());
+    digest.update(seed.to_le_bytes());
+    digest.update(max_total_variation_distance.to_bits().to_le_bytes());
+    digest.update([u8::from(inject_x_measurement_fault)]);
+    digest.finalize().into()
+}
+
+#[test]
+fn qsim_differential_fixture_reproduces_and_shrinks_a_mismatch() {
+    let fixture: toml::Value =
+        toml::from_str(include_str!("../fixtures/differential/qsim-injected-mismatch.toml"))
+            .expect("regression fixture must parse as TOML");
+    assert_eq!(
+        string(required(&fixture, "format")),
+        "quantulate-x.qshrink-regression"
+    );
+    assert_eq!(integer(required(&fixture, "format_version")), 1);
+
+    let original = circuit(required(&fixture, "original"));
+    let expected_minimal = circuit(required(&fixture, "expected_minimal"));
+    let oracle_config = required(&fixture, "oracle");
+    let shots = integer(required(oracle_config, "shots")) as usize;
+    let seed = integer(required(oracle_config, "seed"));
+    let max_tvd = number(required(oracle_config, "max_total_variation_distance"));
+    let inject_fault = required(oracle_config, "inject_x_measurement_fault")
+        .as_bool()
+        .expect("fault injection setting must be boolean");
 
     let trajectory = QSimTrajectoryAdapter {
-        // Test-only fault injection verifies that the differential oracle can
-        // detect and shrink a reproducible implementation mismatch.
-        inject_x_measurement_fault: true,
+        inject_x_measurement_fault: inject_fault,
     };
     let stabilizer = QSimStabilizerAdapter;
     let mut oracle = DifferentialOracle {
         left: &trajectory,
         right: &stabilizer,
-        shots: 64,
-        seed: 0x5144_4946_4654_4553,
-        max_total_variation_distance: 0.0,
+        shots,
+        seed,
+        max_total_variation_distance: max_tvd,
     };
 
-    assert_eq!(oracle.evaluate(&circuit), OracleOutcome::Fail);
+    let original_left = trajectory.run(&original, shots, seed).unwrap();
+    let original_right = stabilizer.run(&original, shots, seed).unwrap();
+    let original_tvd = total_variation_distance(&original_left, &original_right);
+    assert_eq!(
+        original_tvd,
+        number(required(required(&fixture, "expected"), "original_total_variation_distance"))
+    );
+    assert_eq!(oracle.evaluate(&original), OracleOutcome::Fail);
 
     let result = shrink(ShrinkRequest {
-        circuit: &circuit,
+        circuit: &original,
         oracle: &mut oracle,
         config: ShrinkConfig {
             oracle_metadata: Some(OracleMetadata {
-                id: format!("{} vs {}", trajectory.id(), stabilizer.id()),
-                version: "qsim-differential-test-v1".into(),
-                configuration_fingerprint: None,
+                id: string(required(oracle_config, "id")).to_owned(),
+                version: string(required(oracle_config, "version")).to_owned(),
+                configuration_fingerprint: Some(configuration_fingerprint(
+                    shots, seed, max_tvd, inject_fault,
+                )),
             }),
             ..ShrinkConfig::default()
         },
@@ -159,20 +331,23 @@ fn qsim_differential_mismatch_is_reduced_to_a_minimal_regression_case() {
     })
     .expect("the differential test circuit is valid");
 
+    assert_eq!(string(required(required(&fixture, "expected"), "status")), "one_minimal");
     assert_eq!(result.status, CompletionStatus::OneMinimal);
     assert_eq!(result.final_outcome, Some(OracleOutcome::Fail));
-    assert_eq!(result.circuit.num_qubits, 1);
-    assert_eq!(result.circuit.operations.len(), 2);
-    assert!(matches!(
-        result.circuit.operations[0],
-        Operation::Gate(ref gate) if gate.gate == Gate::X
-    ));
-    assert!(matches!(
-        result.circuit.operations[1],
-        Operation::Measure {
-            qubit: 0,
-            target: 0,
-            ..
-        }
-    ));
+    assert_eq!(result.circuit, expected_minimal);
+    assert_eq!(
+        total_variation_distance(
+            &trajectory.run(&result.circuit, shots, seed).unwrap(),
+            &stabilizer.run(&result.circuit, shots, seed).unwrap(),
+        ),
+        number(required(required(&fixture, "expected"), "minimized_total_variation_distance"))
+    );
+    assert_eq!(
+        result.config.oracle_metadata.as_ref().unwrap().id,
+        string(required(oracle_config, "id"))
+    );
+    assert_eq!(
+        result.config.oracle_metadata.as_ref().unwrap().version,
+        string(required(oracle_config, "version"))
+    );
 }
