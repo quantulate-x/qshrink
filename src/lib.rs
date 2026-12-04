@@ -707,6 +707,7 @@ fn put_u32s(hash: &mut Sha256, values: &[u32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
     use quantulate_x_qci::{GateOperation, Parameter};
 
     fn fail_if_nonempty(circuit: &Circuit) -> OracleOutcome {
@@ -975,9 +976,7 @@ mod tests {
             generated_ops in proptest::collection::vec((0u8..4, 0u8..7, any::<u32>()), 0..32),
             sentinel_qubit in any::<u32>(),
         ) {
-            use proptest::prelude::*;
-
-            let sentinel = sentinel_qubit % num_qubits;
+                        let sentinel = sentinel_qubit % num_qubits;
             let mut circuit = Circuit::new(num_qubits);
             circuit.num_clbits = 1;
 
