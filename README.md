@@ -1,0 +1,60 @@
+# Quantulate-X QShrink
+
+QShrink minimizes QCI circuits while preserving a caller-defined failure oracle.
+
+## Current status
+
+The initial implementation targets the QCI 1.0 straight-line core only:
+
+- `Gate`
+- `Measure`
+- `Reset`
+- `Barrier`
+
+It provides sequential oracle evaluation, operation/range deletion, unused-qubit removal, SHA-256 circuit fingerprints, optional trace output, call/time budgets, cooperative cancellation, and explicit 1-minimal versus incomplete status.
+
+QShrink does not execute circuits. The caller supplies a `FailureOracle`; QShrink does not depend on QSim.
+
+## Example
+
+```rust
+use quantulate_x_qci::{Circuit, Gate, GateOperation, Operation};
+use quantulate_x_qshrink::{
+    shrink, OracleOutcome, ShrinkConfig, ShrinkRequest,
+};
+
+let mut circuit = Circuit::new(1);
+circuit.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+circuit.operations.push(Operation::Gate(GateOperation::new(Gate::T, vec![0])));
+
+let mut oracle = |candidate: &Circuit| {
+    if candidate.operations.iter().any(|op| matches!(
+        op,
+        Operation::Gate(gate) if gate.gate == Gate::T
+    )) {
+        OracleOutcome::Fail
+    } else {
+        OracleOutcome::Pass
+    }
+};
+
+let result = shrink(ShrinkRequest {
+    circuit: &circuit,
+    oracle: &mut oracle,
+    config: ShrinkConfig::default(),
+    cancellation: None,
+})?;
+
+assert_eq!(result.circuit.operations.len(), 1);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+## Validation
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-targets
+```
+
+A `OneMinimal` result means every enabled atomic reduction from the final circuit was checked and rejected by the configured oracle. It does not mean globally minimum. If a budget, cancellation, or unresolved inconclusive observation prevents full verification, the result is `Incomplete`.
