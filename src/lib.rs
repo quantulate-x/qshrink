@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 pub const FINGERPRINT_VERSION: u32 = 1;
+pub const SHRINK_ALGORITHM_VERSION: u32 = 1;
 
 /// Caller-owned predicate that decides whether a candidate preserves the target failure.
 pub trait FailureOracle {
@@ -26,6 +27,13 @@ pub enum OracleOutcome {
     Fail,
     Pass,
     Inconclusive { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OracleMetadata {
+    pub id: String,
+    pub version: String,
+    pub configuration_fingerprint: Option<[u8; 32]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +66,7 @@ pub struct ShrinkConfig {
     /// Additional calls after an INCONCLUSIVE result for the same candidate.
     pub inconclusive_retries: usize,
     pub trace_mode: TraceMode,
+    pub oracle_metadata: Option<OracleMetadata>,
 }
 
 impl Default for ShrinkConfig {
@@ -68,6 +77,7 @@ impl Default for ShrinkConfig {
             wall_time_limit: None,
             inconclusive_retries: 0,
             trace_mode: TraceMode::Full,
+            oracle_metadata: None,
         }
     }
 }
@@ -124,6 +134,8 @@ pub struct TraceEntry {
 #[derive(Debug, Clone)]
 pub struct ShrinkResult {
     pub circuit: Circuit,
+    pub algorithm_version: u32,
+    pub config: ShrinkConfig,
     pub status: CompletionStatus,
     pub termination_reason: TerminationReason,
     pub baseline_outcome: Option<OracleOutcome>,
@@ -480,7 +492,8 @@ fn reduce_ranges(
 fn is_qubit_referenced(circuit: &Circuit, qubit: u32) -> bool {
     circuit.operations.iter().any(|operation| match operation {
         Operation::Gate(gate) => {
-            gate.targets.contains(&qubit) || gate.controls.iter().any(|control| control.qubit == qubit)
+            gate.targets.contains(&qubit)
+                || gate.controls.iter().any(|control| control.qubit == qubit)
         }
         Operation::Measure { qubit: used, .. } | Operation::Reset { qubit: used, .. } => {
             *used == qubit
@@ -541,8 +554,11 @@ fn finish(
     state: RunState<'_>,
 ) -> ShrinkResult {
     let final_fingerprint = circuit_fingerprint(&circuit);
+    let elapsed = state.started.elapsed();
     ShrinkResult {
         circuit,
+        algorithm_version: SHRINK_ALGORITHM_VERSION,
+        config: state.config,
         status,
         termination_reason,
         baseline_outcome,
@@ -553,7 +569,7 @@ fn finish(
         accepted_candidates: state.accepted_candidates,
         rejected_candidates: state.rejected_candidates,
         inconclusive_candidates: state.inconclusive_candidates,
-        elapsed: state.started.elapsed(),
+        elapsed,
         trace: state.trace,
     }
 }
@@ -769,7 +785,9 @@ mod tests {
             op_id: None,
         });
         let mut oracle = |candidate: &Circuit| {
-            if candidate.operations.iter().any(|operation| matches!(operation, Operation::Barrier { qubits, .. } if qubits.is_empty())) {
+            if candidate.operations.iter().any(|operation| {
+                matches!(operation, Operation::Barrier { qubits, .. } if qubits.is_empty())
+            }) {
                 OracleOutcome::Fail
             } else {
                 OracleOutcome::Pass
