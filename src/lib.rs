@@ -142,6 +142,10 @@ pub struct ShrinkResult {
     pub final_outcome: Option<OracleOutcome>,
     pub original_fingerprint: [u8; 32],
     pub final_fingerprint: [u8; 32],
+    pub original_num_qubits: u32,
+    pub final_num_qubits: u32,
+    pub original_operation_count: usize,
+    pub final_operation_count: usize,
     pub oracle_calls: usize,
     pub accepted_candidates: usize,
     pub rejected_candidates: usize,
@@ -173,6 +177,8 @@ struct RunState<'a> {
     rejected_candidates: usize,
     inconclusive_candidates: usize,
     trace: Vec<TraceEntry>,
+    original_num_qubits: u32,
+    original_operation_count: usize,
 }
 
 impl RunState<'_> {
@@ -282,6 +288,8 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
     request.circuit.validate()?;
     let original = request.circuit.clone();
     let original_fingerprint = circuit_fingerprint(&original);
+    let original_num_qubits = original.num_qubits;
+    let original_operation_count = original.operations.len();
     let mut state = RunState {
         oracle: request.oracle,
         config: request.config,
@@ -292,6 +300,8 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
         rejected_candidates: 0,
         inconclusive_candidates: 0,
         trace: Vec::new(),
+        original_num_qubits,
+        original_operation_count,
     };
 
     let baseline = match state.evaluate(&original) {
@@ -567,6 +577,8 @@ fn finish(
     state: RunState<'_>,
 ) -> ShrinkResult {
     let final_fingerprint = circuit_fingerprint(&circuit);
+    let final_num_qubits = circuit.num_qubits;
+    let final_operation_count = circuit.operations.len();
     let elapsed = state.started.elapsed();
     ShrinkResult {
         circuit,
@@ -578,6 +590,10 @@ fn finish(
         final_outcome,
         original_fingerprint,
         final_fingerprint,
+        original_num_qubits: state.original_num_qubits,
+        final_num_qubits,
+        original_operation_count: state.original_operation_count,
+        final_operation_count,
         oracle_calls: state.oracle_calls,
         accepted_candidates: state.accepted_candidates,
         rejected_candidates: state.rejected_candidates,
@@ -847,10 +863,17 @@ mod tests {
         )));
         assert_ne!(circuit_fingerprint(&left), circuit_fingerprint(&right));
 
-        let mut parameterized = Circuit::new(1);
-        let mut rotation = GateOperation::new(Gate::Rx, vec![0]);
-        rotation.params.push(Parameter::angle_radians(0.5));
-        parameterized.operations.push(Operation::Gate(rotation));
-        assert_ne!(circuit_fingerprint(&left), circuit_fingerprint(&parameterized));
+        let mut parameterized_a = Circuit::new(1);
+        let mut rotation_a = GateOperation::new(Gate::Rx, vec![0]);
+        rotation_a.params.push(Parameter::angle_radians(0.5));
+        parameterized_a.operations.push(Operation::Gate(rotation_a));
+        let mut parameterized_b = Circuit::new(1);
+        let mut rotation_b = GateOperation::new(Gate::Rx, vec![0]);
+        rotation_b.params.push(Parameter::angle_radians(0.75));
+        parameterized_b.operations.push(Operation::Gate(rotation_b));
+        assert_ne!(
+            circuit_fingerprint(&parameterized_a),
+            circuit_fingerprint(&parameterized_b)
+        );
     }
 }
