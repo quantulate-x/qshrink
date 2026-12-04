@@ -6,6 +6,8 @@ QShrink minimizes QCI circuits while preserving a caller-defined failure oracle.
 
 <https://github.com/quantulate-x/qshrink/actions/runs/47319206473> — Rust CI passes format, Clippy, and all-target tests (14 unit tests plus one differential integration test, including a property-based QCI core generator).
 
+A sample regression fixture is available at [fixtures/differential/qsim-injected-mismatch.toml](fixtures/differential/qsim-injected-mismatch.toml).
+
 The initial implementation targets the QCI 1.0 straight-line core only:
 
 - `Gate`
@@ -13,7 +15,7 @@ The initial implementation targets the QCI 1.0 straight-line core only:
 - `Reset`
 - `Barrier`
 
-It provides sequential oracle evaluation, operation/range deletion, unused-qubit removal, SHA-256 circuit fingerprints, optional trace output, call/time budgets, cooperative cancellation, and explicit 1-minimal versus incomplete status. Its property-based test generator exercises Gate, Measure, Reset, and Barrier circuits. A dev-only QSim integration test adapts the seeded trajectory reference and CPU stabilizer backend to normalized outcome distributions, detects a deterministic test-injected mismatch, and passes that oracle to QShrink; the production crate still has no QSim dependency.
+It provides sequential oracle evaluation, operation/range deletion, unused-qubit removal, SHA-256 circuit fingerprints, optional trace output, call/time budgets, cooperative cancellation, and explicit 1-minimal versus incomplete status. Its property-based test generator exercises Gate, Measure, Reset, and Barrier circuits. A dev-only QSim integration test adapts the seeded trajectory reference and CPU stabilizer backend to normalized outcome distributions, detects a deterministic test-injected mismatch, and passes that oracle to QShrink; the production crate still has no QSim dependency. The test loads a versioned TOML regression fixture containing the original and expected-minimal QCI circuits, seed, oracle settings, and pinned tool revisions.
 
 QShrink does not execute circuits. The caller supplies a `FailureOracle`; QShrink does not depend on QSim.
 
