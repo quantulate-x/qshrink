@@ -189,22 +189,19 @@ impl RunState<'_> {
     }
 
     fn evaluate(&mut self, candidate: &Circuit) -> Result<OracleOutcome, StopReason> {
-        let mut last = OracleOutcome::Inconclusive {
-            reason: "oracle was not called".into(),
-        };
         for attempt in 0..=self.config.inconclusive_retries {
             if let Some(reason) = self.stop_reason() {
                 return Err(reason);
             }
             self.oracle_calls += 1;
-            last = self.oracle.evaluate(candidate);
-            if !matches!(last, OracleOutcome::Inconclusive { .. })
+            let outcome = self.oracle.evaluate(candidate);
+            if !matches!(outcome, OracleOutcome::Inconclusive { .. })
                 || attempt == self.config.inconclusive_retries
             {
-                return Ok(last);
+                return Ok(outcome);
             }
         }
-        Ok(last)
+        unreachable!("the retry loop always evaluates at least once")
     }
 
     fn test_candidate(
@@ -320,7 +317,6 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
     }
 
     let mut current = original;
-    let mut last_outcome = OracleOutcome::Fail;
 
     if state.config.operators.operation_deletion {
         match reduce_ranges(&mut state, &mut current) {
@@ -330,7 +326,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
                     current,
                     original_fingerprint,
                     Some(OracleOutcome::Fail),
-                    Some(last_outcome),
+                    Some(OracleOutcome::Fail),
                     CompletionStatus::Incomplete,
                     stop_to_termination(reason),
                     state,
@@ -354,7 +350,6 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
                 ) {
                     Ok(OracleOutcome::Fail) => {
                         current = candidate;
-                        last_outcome = OracleOutcome::Fail;
                         changed = true;
                         break;
                     }
@@ -365,7 +360,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
                             current,
                             original_fingerprint,
                             Some(OracleOutcome::Fail),
-                            Some(last_outcome),
+                            Some(OracleOutcome::Fail),
                             CompletionStatus::Incomplete,
                             stop_to_termination(reason),
                             state,
@@ -390,7 +385,6 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
                 ) {
                     Ok(OracleOutcome::Fail) => {
                         current = candidate;
-                        last_outcome = OracleOutcome::Fail;
                         changed = true;
                         break;
                     }
@@ -401,7 +395,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
                             current,
                             original_fingerprint,
                             Some(OracleOutcome::Fail),
-                            Some(last_outcome),
+                            Some(OracleOutcome::Fail),
                             CompletionStatus::Incomplete,
                             stop_to_termination(reason),
                             state,
@@ -419,7 +413,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
                     current,
                     original_fingerprint,
                     Some(OracleOutcome::Fail),
-                    Some(last_outcome),
+                    Some(OracleOutcome::Fail),
                     CompletionStatus::Incomplete,
                     TerminationReason::InconclusiveDuringFinalCheck,
                     state,
@@ -427,9 +421,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
             }
         }
 
-        if !changed {
-            break;
-        }
+        break;
     }
 
     Ok(finish(
@@ -752,7 +744,7 @@ mod tests {
             .operations
             .push(Operation::Gate(GateOperation::new(Gate::X, vec![2])));
         let mut oracle = |candidate: &Circuit| {
-            if candidate.num_qubits >= 1 {
+            if candidate.num_qubits >= 1 && !candidate.operations.is_empty() {
                 OracleOutcome::Fail
             } else {
                 OracleOutcome::Pass
