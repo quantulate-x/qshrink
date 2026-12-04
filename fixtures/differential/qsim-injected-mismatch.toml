@@ -13,7 +13,7 @@ qshrink_version = "0.1.0"
 id = "qsim.reference.trajectory vs qsim.cpu.stabilizer"
 version = "qsim-differential-test-v1"
 shots = 64
-seed = 5869454211439861075
+seed = 5855885981664953683
 max_total_variation_distance = 0.0
 inject_x_measurement_fault = true
 
