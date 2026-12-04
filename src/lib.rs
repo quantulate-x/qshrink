@@ -243,7 +243,12 @@ impl RunState<'_> {
     ) -> Result<OracleOutcome, StopReason> {
         if let Err(error) = candidate.validate() {
             self.rejected_candidates += 1;
-            self.record(candidate, reduction, CandidateOutcome::Invalid(error.to_string()), false);
+            self.record(
+                candidate,
+                reduction,
+                CandidateOutcome::Invalid(error.to_string()),
+                false,
+            );
             return Ok(OracleOutcome::Pass);
         }
 
@@ -383,10 +388,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
             for index in 0..current.operations.len() {
                 let mut candidate = current.clone();
                 candidate.operations.remove(index);
-                match state.test_candidate(
-                    &candidate,
-                    ReductionKind::DeleteOperation { index },
-                ) {
+                match state.test_candidate(&candidate, ReductionKind::DeleteOperation { index }) {
                     Ok(OracleOutcome::Fail) => {
                         current = candidate;
                         changed = true;
@@ -418,10 +420,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
                     continue;
                 }
                 let candidate = remove_qubit(&current, qubit);
-                match state.test_candidate(
-                    &candidate,
-                    ReductionKind::RemoveUnusedQubit { qubit },
-                ) {
+                match state.test_candidate(&candidate, ReductionKind::RemoveUnusedQubit { qubit }) {
                     Ok(OracleOutcome::Fail) => {
                         current = candidate;
                         changed = true;
@@ -473,10 +472,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
     ))
 }
 
-fn reduce_ranges(
-    state: &mut RunState<'_>,
-    current: &mut Circuit,
-) -> Result<(), StopReason> {
+fn reduce_ranges(state: &mut RunState<'_>, current: &mut Circuit) -> Result<(), StopReason> {
     let mut granularity = 2usize;
     loop {
         let count = current.operations.len();
@@ -491,10 +487,8 @@ fn reduce_ranges(
             let end = (start + chunk_size).min(count);
             let mut candidate = current.clone();
             candidate.operations.drain(start..end);
-            if state.test_candidate(
-                &candidate,
-                ReductionKind::DeleteRange { start, end },
-            )? == OracleOutcome::Fail
+            if state.test_candidate(&candidate, ReductionKind::DeleteRange { start, end })?
+                == OracleOutcome::Fail
             {
                 *current = candidate;
                 granularity = granularity.saturating_sub(1).max(2);
@@ -637,7 +631,11 @@ pub fn circuit_fingerprint(circuit: &Circuit) -> [u8; 32] {
                 }
                 put_optional_string(&mut hash, gate.op_id.as_deref());
             }
-            Operation::Measure { qubit, target, op_id } => {
+            Operation::Measure {
+                qubit,
+                target,
+                op_id,
+            } => {
                 hash.update([1]);
                 hash.update(qubit.to_le_bytes());
                 hash.update(target.to_le_bytes());
@@ -904,15 +902,12 @@ mod tests {
     #[test]
     fn fingerprint_preserves_target_order_and_parameters() {
         let mut left = Circuit::new(2);
-        left.operations.push(Operation::Gate(GateOperation::new(
-            Gate::Swap,
-            vec![0, 1],
-        )));
+        left.operations
+            .push(Operation::Gate(GateOperation::new(Gate::Swap, vec![0, 1])));
         let mut right = Circuit::new(2);
-        right.operations.push(Operation::Gate(GateOperation::new(
-            Gate::Swap,
-            vec![1, 0],
-        )));
+        right
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::Swap, vec![1, 0])));
         assert_ne!(circuit_fingerprint(&left), circuit_fingerprint(&right));
 
         let mut parameterized_a = Circuit::new(1);
