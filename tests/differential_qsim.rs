@@ -287,6 +287,19 @@ fn qsim_differential_fixture_reproduces_and_shrinks_a_mismatch() {
     );
     assert_eq!(integer(required(&fixture, "format_version")), 1);
 
+    let tools = required(&fixture, "tools");
+    assert_eq!(string(required(tools, "qci_ir_version")), "1.0");
+    assert_eq!(
+        string(required(tools, "qci_revision")),
+        "b2e271783bd74fdbdab45001892e1e78ffbc14de"
+    );
+    assert_eq!(string(required(tools, "qsim_version")), "0.1.0");
+    assert_eq!(
+        string(required(tools, "qsim_revision")),
+        "251b7bd139fe17531d204d025a7e97f5358f8c30"
+    );
+    assert_eq!(string(required(tools, "qshrink_version")), "0.1.0");
+
     let original = circuit(required(&fixture, "original"));
     let expected_minimal = circuit(required(&fixture, "expected_minimal"));
     let oracle_config = required(&fixture, "oracle");
@@ -365,5 +378,16 @@ fn qsim_differential_fixture_reproduces_and_shrinks_a_mismatch() {
     assert_eq!(
         result.config.oracle_metadata.as_ref().unwrap().version,
         string(required(oracle_config, "version"))
+    );
+    assert_eq!(
+        result
+            .config
+            .oracle_metadata
+            .as_ref()
+            .unwrap()
+            .configuration_fingerprint,
+        Some(configuration_fingerprint(
+            shots, seed, max_tvd, inject_fault
+        ))
     );
 }
