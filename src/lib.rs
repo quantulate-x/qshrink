@@ -900,6 +900,78 @@ mod tests {
     }
 
     #[test]
+    fn wall_time_budget_before_baseline_does_not_call_oracle() {
+        let circuit = Circuit::new(0);
+        let mut oracle = |_candidate: &Circuit| -> OracleOutcome {
+            panic!("oracle must not be called after the wall-time budget expires")
+        };
+        let result = shrink(ShrinkRequest {
+            circuit: &circuit,
+            oracle: &mut oracle,
+            config: ShrinkConfig {
+                wall_time_limit: Some(Duration::ZERO),
+                ..ShrinkConfig::default()
+            },
+            cancellation: None,
+        })
+        .unwrap();
+        assert_eq!(result.status, CompletionStatus::Incomplete);
+        assert_eq!(
+            result.termination_reason,
+            TerminationReason::WallTimeBudget
+        );
+        assert_eq!(result.oracle_calls, 0);
+    }
+
+    #[test]
+    fn call_budget_returns_the_best_known_failing_candidate() {
+        let mut circuit = Circuit::new(1);
+        for _ in 0..2 {
+            circuit
+                .operations
+                .push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        }
+        let mut oracle = |candidate: &Circuit| {
+            if candidate.operations.is_empty() {
+                OracleOutcome::Pass
+            } else {
+                OracleOutcome::Fail
+            }
+        };
+        let result = shrink(ShrinkRequest {
+            circuit: &circuit,
+            oracle: &mut oracle,
+            config: ShrinkConfig {
+                max_oracle_calls: Some(2),
+                ..ShrinkConfig::default()
+            },
+            cancellation: None,
+        })
+        .unwrap();
+        assert_eq!(result.status, CompletionStatus::Incomplete);
+        assert_eq!(result.circuit.operations.len(), 1);
+        assert_eq!(result.final_outcome, Some(OracleOutcome::Fail));
+    }
+
+    #[test]
+    fn invalid_input_is_rejected_before_oracle_execution() {
+        let mut circuit = Circuit::new(1);
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::X, vec![1])));
+        let mut oracle = |_candidate: &Circuit| -> OracleOutcome {
+            panic!("invalid circuits must not reach the oracle")
+        };
+        let result = shrink(ShrinkRequest {
+            circuit: &circuit,
+            oracle: &mut oracle,
+            config: ShrinkConfig::default(),
+            cancellation: None,
+        });
+        assert!(matches!(result, Err(ShrinkError::InvalidInput(_))));
+    }
+
+    #[test]
     fn fingerprint_preserves_target_order_and_parameters() {
         let mut left = Circuit::new(2);
         left.operations
