@@ -1,0 +1,823 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use quantulate_x_qci::{Circuit, Gate, Operation, ValidationError};
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+
+pub const FINGERPRINT_VERSION: u32 = 1;
+
+/// Caller-owned predicate that decides whether a candidate preserves the target failure.
+pub trait FailureOracle {
+    fn evaluate(&mut self, candidate: &Circuit) -> OracleOutcome;
+}
+
+impl<F> FailureOracle for F
+where
+    F: FnMut(&Circuit) -> OracleOutcome,
+{
+    fn evaluate(&mut self, candidate: &Circuit) -> OracleOutcome {
+        self(candidate)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OracleOutcome {
+    Fail,
+    Pass,
+    Inconclusive { reason: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TraceMode {
+    None,
+    Full,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReductionOperators {
+    pub operation_deletion: bool,
+    pub unused_qubit_removal: bool,
+}
+
+impl Default for ReductionOperators {
+    fn default() -> Self {
+        Self {
+            operation_deletion: true,
+            unused_qubit_removal: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ShrinkConfig {
+    pub operators: ReductionOperators,
+    /// Includes the baseline evaluation and any configured retries.
+    pub max_oracle_calls: Option<usize>,
+    pub wall_time_limit: Option<Duration>,
+    /// Additional calls after an INCONCLUSIVE result for the same candidate.
+    pub inconclusive_retries: usize,
+    pub trace_mode: TraceMode,
+}
+
+impl Default for ShrinkConfig {
+    fn default() -> Self {
+        Self {
+            operators: ReductionOperators::default(),
+            max_oracle_calls: Some(10_000),
+            wall_time_limit: None,
+            inconclusive_retries: 0,
+            trace_mode: TraceMode::Full,
+        }
+    }
+}
+
+pub struct ShrinkRequest<'a> {
+    pub circuit: &'a Circuit,
+    pub oracle: &'a mut dyn FailureOracle,
+    pub config: ShrinkConfig,
+    /// Cancellation is checked between oracle calls; it cannot interrupt an in-flight call.
+    pub cancellation: Option<&'a AtomicBool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionStatus {
+    OneMinimal,
+    Incomplete,
+    BaselineNotFailing,
+    BaselineInconclusive,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminationReason {
+    Completed,
+    OracleCallBudget,
+    WallTimeBudget,
+    Cancelled,
+    BaselineNotFailing,
+    BaselineInconclusive,
+    InconclusiveDuringFinalCheck,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReductionKind {
+    Baseline,
+    DeleteRange { start: usize, end: usize },
+    DeleteOperation { index: usize },
+    RemoveUnusedQubit { qubit: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CandidateOutcome {
+    Oracle(OracleOutcome),
+    Invalid(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraceEntry {
+    pub candidate_fingerprint: [u8; 32],
+    pub reduction: ReductionKind,
+    pub outcome: CandidateOutcome,
+    pub accepted: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ShrinkResult {
+    pub circuit: Circuit,
+    pub status: CompletionStatus,
+    pub termination_reason: TerminationReason,
+    pub baseline_outcome: Option<OracleOutcome>,
+    pub final_outcome: Option<OracleOutcome>,
+    pub original_fingerprint: [u8; 32],
+    pub final_fingerprint: [u8; 32],
+    pub oracle_calls: usize,
+    pub accepted_candidates: usize,
+    pub rejected_candidates: usize,
+    pub inconclusive_candidates: usize,
+    pub elapsed: Duration,
+    pub trace: Vec<TraceEntry>,
+}
+
+#[derive(Debug, Error)]
+pub enum ShrinkError {
+    #[error("invalid input circuit: {0}")]
+    InvalidInput(#[from] ValidationError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StopReason {
+    OracleCallBudget,
+    WallTimeBudget,
+    Cancelled,
+}
+
+struct RunState<'a> {
+    oracle: &'a mut dyn FailureOracle,
+    config: ShrinkConfig,
+    cancellation: Option<&'a AtomicBool>,
+    started: Instant,
+    oracle_calls: usize,
+    accepted_candidates: usize,
+    rejected_candidates: usize,
+    inconclusive_candidates: usize,
+    trace: Vec<TraceEntry>,
+}
+
+impl RunState<'_> {
+    fn stop_reason(&self) -> Option<StopReason> {
+        if self
+            .cancellation
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
+            return Some(StopReason::Cancelled);
+        }
+        if self
+            .config
+            .wall_time_limit
+            .is_some_and(|limit| self.started.elapsed() >= limit)
+        {
+            return Some(StopReason::WallTimeBudget);
+        }
+        if self
+            .config
+            .max_oracle_calls
+            .is_some_and(|limit| self.oracle_calls >= limit)
+        {
+            return Some(StopReason::OracleCallBudget);
+        }
+        None
+    }
+
+    fn evaluate(&mut self, candidate: &Circuit) -> Result<OracleOutcome, StopReason> {
+        let mut last = OracleOutcome::Inconclusive {
+            reason: "oracle was not called".into(),
+        };
+        for attempt in 0..=self.config.inconclusive_retries {
+            if let Some(reason) = self.stop_reason() {
+                return Err(reason);
+            }
+            self.oracle_calls += 1;
+            last = self.oracle.evaluate(candidate);
+            if !matches!(last, OracleOutcome::Inconclusive { .. })
+                || attempt == self.config.inconclusive_retries
+            {
+                return Ok(last);
+            }
+        }
+        Ok(last)
+    }
+
+    fn test_candidate(
+        &mut self,
+        candidate: &Circuit,
+        reduction: ReductionKind,
+    ) -> Result<OracleOutcome, StopReason> {
+        if let Err(error) = candidate.validate() {
+            self.rejected_candidates += 1;
+            self.record(candidate, reduction, CandidateOutcome::Invalid(error.to_string()), false);
+            return Ok(OracleOutcome::Pass);
+        }
+
+        let outcome = self.evaluate(candidate)?;
+        let accepted = outcome == OracleOutcome::Fail;
+        match &outcome {
+            OracleOutcome::Fail => self.accepted_candidates += 1,
+            OracleOutcome::Pass => self.rejected_candidates += 1,
+            OracleOutcome::Inconclusive { .. } => self.inconclusive_candidates += 1,
+        }
+        self.record(
+            candidate,
+            reduction,
+            CandidateOutcome::Oracle(outcome.clone()),
+            accepted,
+        );
+        Ok(outcome)
+    }
+
+    fn record(
+        &mut self,
+        candidate: &Circuit,
+        reduction: ReductionKind,
+        outcome: CandidateOutcome,
+        accepted: bool,
+    ) {
+        if self.config.trace_mode == TraceMode::Full {
+            self.trace.push(TraceEntry {
+                candidate_fingerprint: circuit_fingerprint(candidate),
+                reduction,
+                outcome,
+                accepted,
+            });
+        }
+    }
+}
+
+/// Shrinks a QCI 1.0 straight-line circuit while preserving the caller's FAIL outcome.
+///
+/// Range deletion is a search heuristic. A completed result additionally checks every
+/// single-operation deletion and every single currently-unused-qubit removal.
+pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
+    request.circuit.validate()?;
+    let original = request.circuit.clone();
+    let original_fingerprint = circuit_fingerprint(&original);
+    let mut state = RunState {
+        oracle: request.oracle,
+        config: request.config,
+        cancellation: request.cancellation,
+        started: Instant::now(),
+        oracle_calls: 0,
+        accepted_candidates: 0,
+        rejected_candidates: 0,
+        inconclusive_candidates: 0,
+        trace: Vec::new(),
+    };
+
+    let baseline = match state.evaluate(&original) {
+        Ok(outcome) => outcome,
+        Err(reason) => {
+            return Ok(finish(
+                original,
+                original_fingerprint,
+                None,
+                None,
+                CompletionStatus::Incomplete,
+                stop_to_termination(reason),
+                state,
+            ));
+        }
+    };
+    state.record(
+        &original,
+        ReductionKind::Baseline,
+        CandidateOutcome::Oracle(baseline.clone()),
+        baseline == OracleOutcome::Fail,
+    );
+
+    match baseline {
+        OracleOutcome::Pass => {
+            return Ok(finish(
+                original,
+                original_fingerprint,
+                Some(OracleOutcome::Pass),
+                Some(OracleOutcome::Pass),
+                CompletionStatus::BaselineNotFailing,
+                TerminationReason::BaselineNotFailing,
+                state,
+            ));
+        }
+        OracleOutcome::Inconclusive { .. } => {
+            return Ok(finish(
+                original,
+                original_fingerprint,
+                Some(baseline.clone()),
+                Some(baseline),
+                CompletionStatus::BaselineInconclusive,
+                TerminationReason::BaselineInconclusive,
+                state,
+            ));
+        }
+        OracleOutcome::Fail => {}
+    }
+
+    let mut current = original;
+    let mut last_outcome = OracleOutcome::Fail;
+
+    if state.config.operators.operation_deletion {
+        match reduce_ranges(&mut state, current) {
+            Ok(reduced) => current = reduced,
+            Err(reason) => {
+                return Ok(finish(
+                    current,
+                    original_fingerprint,
+                    Some(OracleOutcome::Fail),
+                    Some(last_outcome),
+                    CompletionStatus::Incomplete,
+                    stop_to_termination(reason),
+                    state,
+                ));
+            }
+        }
+    }
+
+    // Re-check both atomic neighborhoods until neither can reduce the current circuit.
+    loop {
+        let mut changed = false;
+
+        if state.config.operators.operation_deletion {
+            for index in 0..current.operations.len() {
+                let mut candidate = current.clone();
+                candidate.operations.remove(index);
+                match state.test_candidate(
+                    &candidate,
+                    ReductionKind::DeleteOperation { index },
+                ) {
+                    Ok(OracleOutcome::Fail) => {
+                        current = candidate;
+                        last_outcome = OracleOutcome::Fail;
+                        changed = true;
+                        break;
+                    }
+                    Ok(OracleOutcome::Pass) => {}
+                    Ok(OracleOutcome::Inconclusive { .. }) => {}
+                    Err(reason) => {
+                        return Ok(finish(
+                            current,
+                            original_fingerprint,
+                            Some(OracleOutcome::Fail),
+                            Some(last_outcome),
+                            CompletionStatus::Incomplete,
+                            stop_to_termination(reason),
+                            state,
+                        ));
+                    }
+                }
+            }
+            if changed {
+                continue;
+            }
+        }
+
+        if state.config.operators.unused_qubit_removal {
+            let mut unresolved = false;
+            for qubit in 0..current.num_qubits {
+                if is_qubit_referenced(&current, qubit) {
+                    continue;
+                }
+                let candidate = remove_qubit(&current, qubit);
+                match state.test_candidate(
+                    &candidate,
+                    ReductionKind::RemoveUnusedQubit { qubit },
+                ) {
+                    Ok(OracleOutcome::Fail) => {
+                        current = candidate;
+                        last_outcome = OracleOutcome::Fail;
+                        changed = true;
+                        break;
+                    }
+                    Ok(OracleOutcome::Pass) => {}
+                    Ok(OracleOutcome::Inconclusive { .. }) => unresolved = true,
+                    Err(reason) => {
+                        return Ok(finish(
+                            current,
+                            original_fingerprint,
+                            Some(OracleOutcome::Fail),
+                            Some(last_outcome),
+                            CompletionStatus::Incomplete,
+                            stop_to_termination(reason),
+                            state,
+                        ));
+                    }
+                }
+            }
+            if changed {
+                continue;
+            }
+            if unresolved {
+                return Ok(finish(
+                    current,
+                    original_fingerprint,
+                    Some(OracleOutcome::Fail),
+                    Some(last_outcome),
+                    CompletionStatus::Incomplete,
+                    TerminationReason::InconclusiveDuringFinalCheck,
+                    state,
+                ));
+            }
+        }
+
+        if !changed {
+            break;
+        }
+    }
+
+    Ok(finish(
+        current,
+        original_fingerprint,
+        Some(OracleOutcome::Fail),
+        Some(last_outcome),
+        CompletionStatus::OneMinimal,
+        TerminationReason::Completed,
+        state,
+    ))
+}
+
+fn reduce_ranges(
+    state: &mut RunState<'_>,
+    mut current: Circuit,
+) -> Result<Circuit, StopReason> {
+    let mut granularity = 2usize;
+    loop {
+        let count = current.operations.len();
+        if count < 2 {
+            return Ok(current);
+        }
+        granularity = granularity.min(count).max(2);
+        let chunk_size = count.div_ceil(granularity);
+        let mut reduced = false;
+
+        for start in (0..count).step_by(chunk_size) {
+            let end = (start + chunk_size).min(count);
+            let mut candidate = current.clone();
+            candidate.operations.drain(start..end);
+            if state.test_candidate(
+                &candidate,
+                ReductionKind::DeleteRange { start, end },
+            )? == OracleOutcome::Fail
+            {
+                current = candidate;
+                granularity = granularity.saturating_sub(1).max(2);
+                reduced = true;
+                break;
+            }
+        }
+
+        if reduced {
+            continue;
+        }
+        if granularity >= count {
+            return Ok(current);
+        }
+        granularity = (granularity * 2).min(count);
+    }
+}
+
+fn is_qubit_referenced(circuit: &Circuit, qubit: u32) -> bool {
+    circuit.operations.iter().any(|operation| match operation {
+        Operation::Gate(gate) => {
+            gate.targets.contains(&qubit) || gate.controls.iter().any(|control| control.qubit == qubit)
+        }
+        Operation::Measure { qubit: used, .. } | Operation::Reset { qubit: used, .. } => {
+            *used == qubit
+        }
+        Operation::Barrier { qubits, .. } => qubits.is_empty() || qubits.contains(&qubit),
+    })
+}
+
+fn remove_qubit(circuit: &Circuit, removed: u32) -> Circuit {
+    let mut candidate = circuit.clone();
+    candidate.num_qubits -= 1;
+    for operation in &mut candidate.operations {
+        match operation {
+            Operation::Gate(gate) => {
+                for target in &mut gate.targets {
+                    if *target > removed {
+                        *target -= 1;
+                    }
+                }
+                for control in &mut gate.controls {
+                    if control.qubit > removed {
+                        control.qubit -= 1;
+                    }
+                }
+            }
+            Operation::Measure { qubit, .. } | Operation::Reset { qubit, .. } => {
+                if *qubit > removed {
+                    *qubit -= 1;
+                }
+            }
+            Operation::Barrier { qubits, .. } => {
+                for qubit in qubits {
+                    if *qubit > removed {
+                        *qubit -= 1;
+                    }
+                }
+            }
+        }
+    }
+    candidate
+}
+
+fn stop_to_termination(reason: StopReason) -> TerminationReason {
+    match reason {
+        StopReason::OracleCallBudget => TerminationReason::OracleCallBudget,
+        StopReason::WallTimeBudget => TerminationReason::WallTimeBudget,
+        StopReason::Cancelled => TerminationReason::Cancelled,
+    }
+}
+
+fn finish(
+    circuit: Circuit,
+    original_fingerprint: [u8; 32],
+    baseline_outcome: Option<OracleOutcome>,
+    final_outcome: Option<OracleOutcome>,
+    status: CompletionStatus,
+    termination_reason: TerminationReason,
+    state: RunState<'_>,
+) -> ShrinkResult {
+    let final_fingerprint = circuit_fingerprint(&circuit);
+    ShrinkResult {
+        circuit,
+        status,
+        termination_reason,
+        baseline_outcome,
+        final_outcome,
+        original_fingerprint,
+        final_fingerprint,
+        oracle_calls: state.oracle_calls,
+        accepted_candidates: state.accepted_candidates,
+        rejected_candidates: state.rejected_candidates,
+        inconclusive_candidates: state.inconclusive_candidates,
+        elapsed: state.started.elapsed(),
+        trace: state.trace,
+    }
+}
+
+/// Computes a versioned SHA-256 fingerprint over QCI fields in their stored order.
+/// This is an identity digest, not a semantic-equivalence proof or a wire format.
+pub fn circuit_fingerprint(circuit: &Circuit) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(FINGERPRINT_VERSION.to_le_bytes());
+    put_string(&mut hash, &circuit.ir_version);
+    hash.update(circuit.num_qubits.to_le_bytes());
+    hash.update(circuit.num_clbits.to_le_bytes());
+    put_strings(&mut hash, &circuit.required_features);
+    put_strings(&mut hash, &circuit.optional_features);
+    hash.update((circuit.operations.len() as u64).to_le_bytes());
+
+    for operation in &circuit.operations {
+        match operation {
+            Operation::Gate(gate) => {
+                hash.update([0]);
+                hash.update([gate_id(gate.gate)]);
+                put_u32s(&mut hash, &gate.targets);
+                hash.update((gate.params.len() as u64).to_le_bytes());
+                for parameter in &gate.params {
+                    hash.update([match parameter.parameter_type {
+                        quantulate_x_qci::ParameterType::AngleF64Rad => 0,
+                    }]);
+                    hash.update(parameter.value.to_bits().to_le_bytes());
+                }
+                hash.update((gate.controls.len() as u64).to_le_bytes());
+                for control in &gate.controls {
+                    hash.update(control.qubit.to_le_bytes());
+                    hash.update([u8::from(control.value)]);
+                }
+                put_optional_string(&mut hash, gate.op_id.as_deref());
+            }
+            Operation::Measure { qubit, target, op_id } => {
+                hash.update([1]);
+                hash.update(qubit.to_le_bytes());
+                hash.update(target.to_le_bytes());
+                put_optional_string(&mut hash, op_id.as_deref());
+            }
+            Operation::Reset { qubit, op_id } => {
+                hash.update([2]);
+                hash.update(qubit.to_le_bytes());
+                put_optional_string(&mut hash, op_id.as_deref());
+            }
+            Operation::Barrier { qubits, op_id } => {
+                hash.update([3]);
+                put_u32s(&mut hash, qubits);
+                put_optional_string(&mut hash, op_id.as_deref());
+            }
+        }
+    }
+    hash.finalize().into()
+}
+
+fn gate_id(gate: Gate) -> u8 {
+    match gate {
+        Gate::I => 0,
+        Gate::X => 1,
+        Gate::Y => 2,
+        Gate::Z => 3,
+        Gate::H => 4,
+        Gate::S => 5,
+        Gate::Sdg => 6,
+        Gate::T => 7,
+        Gate::Tdg => 8,
+        Gate::Rx => 9,
+        Gate::Ry => 10,
+        Gate::Rz => 11,
+        Gate::Cz => 12,
+        Gate::Swap => 13,
+    }
+}
+
+fn put_string(hash: &mut Sha256, value: &str) {
+    hash.update((value.len() as u64).to_le_bytes());
+    hash.update(value.as_bytes());
+}
+
+fn put_optional_string(hash: &mut Sha256, value: Option<&str>) {
+    match value {
+        Some(value) => {
+            hash.update([1]);
+            put_string(hash, value);
+        }
+        None => hash.update([0]),
+    }
+}
+
+fn put_strings(hash: &mut Sha256, values: &[String]) {
+    hash.update((values.len() as u64).to_le_bytes());
+    for value in values {
+        put_string(hash, value);
+    }
+}
+
+fn put_u32s(hash: &mut Sha256, values: &[u32]) {
+    hash.update((values.len() as u64).to_le_bytes());
+    for value in values {
+        hash.update(value.to_le_bytes());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quantulate_x_qci::{GateOperation, Parameter};
+
+    fn fail_if_nonempty(circuit: &Circuit) -> OracleOutcome {
+        if circuit.operations.is_empty() {
+            OracleOutcome::Pass
+        } else {
+            OracleOutcome::Fail
+        }
+    }
+
+    fn run(circuit: &Circuit, oracle: &mut dyn FailureOracle) -> ShrinkResult {
+        shrink(ShrinkRequest {
+            circuit,
+            oracle,
+            config: ShrinkConfig::default(),
+            cancellation: None,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn operation_deletion_reaches_one_minimal_result() {
+        let mut circuit = Circuit::new(1);
+        for _ in 0..3 {
+            circuit
+                .operations
+                .push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        }
+        let mut oracle = fail_if_nonempty;
+        let result = run(&circuit, &mut oracle);
+        assert_eq!(result.status, CompletionStatus::OneMinimal);
+        assert_eq!(result.circuit.operations.len(), 1);
+        assert_eq!(result.final_outcome, Some(OracleOutcome::Fail));
+    }
+
+    #[test]
+    fn baseline_pass_is_not_reported_as_a_shrink() {
+        let circuit = Circuit::new(0);
+        let mut oracle = |_circuit: &Circuit| OracleOutcome::Pass;
+        let result = run(&circuit, &mut oracle);
+        assert_eq!(result.status, CompletionStatus::BaselineNotFailing);
+        assert_eq!(result.circuit, circuit);
+    }
+
+    #[test]
+    fn baseline_inconclusive_is_not_accepted() {
+        let circuit = Circuit::new(0);
+        let mut oracle = |_circuit: &Circuit| OracleOutcome::Inconclusive {
+            reason: "unstable".into(),
+        };
+        let result = run(&circuit, &mut oracle);
+        assert_eq!(result.status, CompletionStatus::BaselineInconclusive);
+    }
+
+    #[test]
+    fn unresolved_atomic_candidate_prevents_one_minimal_claim() {
+        let mut circuit = Circuit::new(1);
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        let mut oracle = |candidate: &Circuit| {
+            if candidate.operations.is_empty() {
+                OracleOutcome::Inconclusive {
+                    reason: "intermittent".into(),
+                }
+            } else {
+                OracleOutcome::Fail
+            }
+        };
+        let result = run(&circuit, &mut oracle);
+        assert_eq!(result.status, CompletionStatus::Incomplete);
+        assert_eq!(
+            result.termination_reason,
+            TerminationReason::InconclusiveDuringFinalCheck
+        );
+    }
+
+    #[test]
+    fn unused_qubits_are_removed_and_indices_are_remapped() {
+        let mut circuit = Circuit::new(3);
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::X, vec![2])));
+        let mut oracle = |candidate: &Circuit| {
+            if candidate.num_qubits >= 1 {
+                OracleOutcome::Fail
+            } else {
+                OracleOutcome::Pass
+            }
+        };
+        let result = run(&circuit, &mut oracle);
+        assert_eq!(result.status, CompletionStatus::OneMinimal);
+        assert_eq!(result.circuit.num_qubits, 1);
+        let Operation::Gate(gate) = &result.circuit.operations[0] else {
+            panic!("expected gate");
+        };
+        assert_eq!(gate.targets, vec![0]);
+    }
+
+    #[test]
+    fn empty_barrier_references_all_qubits() {
+        let mut circuit = Circuit::new(2);
+        circuit.operations.push(Operation::Barrier {
+            qubits: vec![],
+            op_id: None,
+        });
+        let mut oracle = |_candidate: &Circuit| OracleOutcome::Fail;
+        let result = run(&circuit, &mut oracle);
+        assert_eq!(result.status, CompletionStatus::OneMinimal);
+        assert_eq!(result.circuit.num_qubits, 2);
+    }
+
+    #[test]
+    fn oracle_call_budget_returns_best_known_failing_circuit() {
+        let mut circuit = Circuit::new(1);
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        let mut oracle = fail_if_nonempty;
+        let result = shrink(ShrinkRequest {
+            circuit: &circuit,
+            oracle: &mut oracle,
+            config: ShrinkConfig {
+                max_oracle_calls: Some(1),
+                ..ShrinkConfig::default()
+            },
+            cancellation: None,
+        })
+        .unwrap();
+        assert_eq!(result.status, CompletionStatus::Incomplete);
+        assert_eq!(result.oracle_calls, 1);
+        assert_eq!(result.circuit, circuit);
+    }
+
+    #[test]
+    fn fingerprint_preserves_target_order_and_parameters() {
+        let mut left = Circuit::new(2);
+        left.operations.push(Operation::Gate(GateOperation::new(
+            Gate::Swap,
+            vec![0, 1],
+        )));
+        let mut right = Circuit::new(2);
+        right.operations.push(Operation::Gate(GateOperation::new(
+            Gate::Swap,
+            vec![1, 0],
+        )));
+        assert_ne!(circuit_fingerprint(&left), circuit_fingerprint(&right));
+
+        let mut parameterized = Circuit::new(1);
+        let mut rotation = GateOperation::new(Gate::Rx, vec![0]);
+        rotation.params.push(Parameter::angle_radians(0.5));
+        parameterized.operations.push(Operation::Gate(rotation));
+        assert_ne!(circuit_fingerprint(&left), circuit_fingerprint(&parameterized));
+    }
+}
