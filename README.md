@@ -21,10 +21,9 @@ QShrink does not execute circuits. The caller supplies a `FailureOracle`; QShrin
 
 ```rust
 use quantulate_x_qci::{Circuit, Gate, GateOperation, Operation};
-use quantulate_x_qshrink::{
-    shrink, OracleOutcome, ShrinkConfig, ShrinkRequest,
-};
+use quantulate_x_qshrink::{shrink, OracleOutcome, ShrinkConfig, ShrinkRequest};
 
+fn main() -> Result<(), Box<dyn std::error::Error>> {
 let mut circuit = Circuit::new(1);
 circuit.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
 circuit.operations.push(Operation::Gate(GateOperation::new(Gate::T, vec![0])));
@@ -48,7 +47,8 @@ let result = shrink(ShrinkRequest {
 })?;
 
 assert_eq!(result.circuit.operations.len(), 1);
-# Ok::<(), Box<dyn std::error::Error>>(())
+Ok(())
+}
 ```
 
 ## Validation
