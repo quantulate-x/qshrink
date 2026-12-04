@@ -387,7 +387,10 @@ fn qsim_differential_fixture_reproduces_and_shrinks_a_mismatch() {
             .unwrap()
             .configuration_fingerprint,
         Some(configuration_fingerprint(
-            shots, seed, max_tvd, inject_fault
+            shots,
+            seed,
+            max_tvd,
+            inject_fault
         ))
     );
 }
