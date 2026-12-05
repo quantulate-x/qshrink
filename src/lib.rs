@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use quantulate_x_qci::{Circuit, Gate, GateOperation, Operation, ValidationError};
-use quantulate_x_qproof_catalog::{match_pattern, GateSymbol, RuleId};
+use quosep_qci::{Circuit, Gate, GateOperation, Operation, ValidationError};
+use quosep_qproof_catalog::{match_pattern, GateSymbol, RuleId};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -402,7 +402,7 @@ pub fn proof_rewrite_candidates(circuit: &Circuit) -> Result<ProofRewriteScan, S
             source_indices: [index, index + 1],
             rule_id: descriptor.id,
             rule_version: descriptor.version,
-            catalog_revision: quantulate_x_qproof_catalog::CATALOG_REVISION,
+            catalog_revision: quosep_qproof_catalog::CATALOG_REVISION,
             source_revision: QPROOF_CATALOG_SOURCE_REVISION,
             theorem_ref: descriptor.theorem_ref,
             context_theorem_ref,
@@ -798,7 +798,7 @@ fn finish(
         .config
         .operators
         .proof_rewrites
-        .then_some(quantulate_x_qproof_catalog::CATALOG_REVISION);
+        .then_some(quosep_qproof_catalog::CATALOG_REVISION);
     let proof_catalog_source_revision = state
         .config
         .operators
@@ -852,7 +852,7 @@ pub fn circuit_fingerprint(circuit: &Circuit) -> [u8; 32] {
                 hash.update((gate.params.len() as u64).to_le_bytes());
                 for parameter in &gate.params {
                     hash.update([match parameter.parameter_type {
-                        quantulate_x_qci::ParameterType::AngleF64Rad => 0,
+                        quosep_qci::ParameterType::AngleF64Rad => 0,
                     }]);
                     hash.update(parameter.value.to_bits().to_le_bytes());
                 }
@@ -940,7 +940,7 @@ fn put_u32s(hash: &mut Sha256, values: &[u32]) {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use quantulate_x_qci::{Control, GateOperation, Parameter};
+    use quosep_qci::{Control, GateOperation, Parameter};
 
     fn fail_if_nonempty(circuit: &Circuit) -> OracleOutcome {
         if circuit.operations.is_empty() {
@@ -1301,7 +1301,7 @@ mod tests {
         assert_eq!(scan.candidates[1].replacement.gate, Gate::Z);
         assert_eq!(
             scan.candidates[0].catalog_revision,
-            quantulate_x_qproof_catalog::CATALOG_REVISION
+            quosep_qproof_catalog::CATALOG_REVISION
         );
         assert_eq!(
             scan.candidates[0].source_revision,
@@ -1384,7 +1384,7 @@ mod tests {
         );
         assert_eq!(
             result.proof_catalog_revision,
-            Some(quantulate_x_qproof_catalog::CATALOG_REVISION)
+            Some(quosep_qproof_catalog::CATALOG_REVISION)
         );
         assert_eq!(
             result.proof_catalog_source_revision,
