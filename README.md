@@ -1,6 +1,6 @@
 # Quantulate-X QShrink
 
-QShrink minimizes QCI circuits while preserving a caller-defined failure oracle. A planned optional extension will add QProof-backed semantics-preserving rewrite reductions; these will remain separate from ordinary deletion and will still require the failure oracle to reproduce FAIL.
+QShrink minimizes QCI circuits while preserving a caller-defined failure oracle. It now has an opt-in proof-aware reduction family backed by the shared QProof v1 catalog. These rewrites remain separate from ordinary deletion and still require the failure oracle to reproduce FAIL.
 
 ## Current status
 
@@ -15,7 +15,7 @@ The initial implementation targets the QCI 1.0 straight-line core only:
 - `Reset`
 - `Barrier`
 
-It provides sequential oracle evaluation, operation/range deletion, unused-qubit removal, SHA-256 circuit fingerprints, optional trace output, call/time budgets, cooperative cancellation, and explicit 1-minimal versus incomplete status. Its property-based test generator exercises Gate, Measure, Reset, and Barrier circuits. A dev-only QSim integration test adapts the seeded trajectory reference and CPU stabilizer backend to normalized outcome distributions, detects a deterministic test-injected mismatch, and passes that oracle to QShrink; the production crate still has no QSim dependency. The test loads a versioned TOML regression fixture containing the original and expected-minimal QCI circuits, seed, oracle settings, and pinned tool revisions.
+It provides sequential oracle evaluation, operation/range deletion, unused-qubit removal, optional QProof-backed exact-equivalence rewrites, SHA-256 circuit fingerprints, optional trace output, call/time budgets, cooperative cancellation, and explicit 1-minimal versus incomplete status. Proof rewrites are disabled by default and can be enabled with `ReductionOperators::proof_rewrites`; their trace records the QProof catalog/source revision, stable rule ID/version, and context theorem reference. Its property-based test generator exercises Gate, Measure, Reset, and Barrier circuits. A dev-only QSim integration test adapts the seeded trajectory reference and CPU stabilizer backend to normalized outcome distributions, detects a deterministic test-injected mismatch, and passes that oracle to QShrink; the production crate still has no QSim dependency. The test loads a versioned TOML regression fixture containing the original and expected-minimal QCI circuits, seed, oracle settings, and pinned tool revisions.
 
 QShrink does not execute circuits. The caller supplies a `FailureOracle`; QShrink does not depend on QSim.
 
