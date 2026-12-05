@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use quantulate_x_qci::{Circuit, Control, Gate, GateOperation, Operation, ValidationError};
+use quantulate_x_qci::{Circuit, Gate, GateOperation, Operation, ValidationError};
 use quantulate_x_qproof_catalog::{match_pattern, GateSymbol, RuleId};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -913,7 +913,7 @@ fn put_u32s(hash: &mut Sha256, values: &[u32]) {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use quantulate_x_qci::{GateOperation, Parameter};
+    use quantulate_x_qci::{Control, GateOperation, Parameter};
 
     fn fail_if_nonempty(circuit: &Circuit) -> OracleOutcome {
         if circuit.operations.is_empty() {
@@ -1281,7 +1281,6 @@ mod tests {
         first.controls.push(Control { qubit: 1, value: true });
         first.controls.push(Control { qubit: 2, value: false });
         let mut second = first.clone();
-        second.op_id = None;
         circuit.operations.push(Operation::Gate(first));
         circuit.operations.push(Operation::Gate(second));
 
@@ -1290,8 +1289,8 @@ mod tests {
         assert_eq!(scan.candidates.len(), 1);
         assert_eq!(scan.candidates[0].replacement.gate, Gate::I);
         assert_eq!(scan.candidates[0].replacement.controls.len(), 2);
-        assert_eq!(scan.candidates[0].replacement.controls[0].value, true);
-        assert_eq!(scan.candidates[0].replacement.controls[1].value, false);
+        assert!(scan.candidates[0].replacement.controls[0].value);
+        assert!(!scan.candidates[0].replacement.controls[1].value);
         assert!(scan.candidates[0].context_theorem_ref.contains("controlled"));
     }
 
