@@ -1,16 +1,16 @@
 [package]
-name = "quantulate-x-qshrink"
+name = "quosep-qshrink"
 version = "0.1.0"
 edition = "2021"
-description = "Failure-preserving quantum circuit shrinking for Quantulate-X"
+description = "Failure-preserving quantum circuit shrinking for Quosep"
 
 [dependencies]
-quantulate-x-qci = { git = "https://github.com/quantulate-x/qci", rev = "b2e271783bd74fdbdab45001892e1e78ffbc14de", default-features = false }
-quantulate-x-qproof-catalog = { git = "https://github.com/quantulate-x/qproof", rev = "7b513c301898746619b79efb2e2cab9d83ce680c" }
+quosep-qci = { git = "https://github.com/quosep/qci", rev = "b2e271783bd74fdbdab45001892e1e78ffbc14de", default-features = false }
+quosep-qproof-catalog = { git = "https://github.com/quosep/qproof", rev = "7b513c301898746619b79efb2e2cab9d83ce680c" }
 sha2 = "0.10"
 thiserror = "2"
 
 [dev-dependencies]
 proptest = "1"
-quantulate-x-qsim = { git = "https://github.com/quantulate-x/qsim", rev = "251b7bd139fe17531d204d025a7e97f5358f8c30" }
+quosep-qsim = { git = "https://github.com/quosep/qsim", rev = "251b7bd139fe17531d204d025a7e97f5358f8c30" }
 toml = "0.8"
