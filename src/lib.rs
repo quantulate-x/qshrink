@@ -1,12 +1,14 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use quantulate_x_qci::{Circuit, Gate, Operation, ValidationError};
+use quantulate_x_qci::{Circuit, Control, Gate, GateOperation, Operation, ValidationError};
+use quantulate_x_qproof_catalog::{match_pattern, GateSymbol, RuleId, RULES_V1};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 pub const FINGERPRINT_VERSION: u32 = 1;
-pub const SHRINK_ALGORITHM_VERSION: u32 = 1;
+pub const SHRINK_ALGORITHM_VERSION: u32 = 2;
+pub const QPROOF_CATALOG_SOURCE_REVISION: &str = "41052b302702683631adcfedce1253d2185d2e20";
 
 /// Caller-owned predicate that decides whether a candidate preserves the target failure.
 pub trait FailureOracle {
@@ -46,6 +48,8 @@ pub enum TraceMode {
 pub struct ReductionOperators {
     pub operation_deletion: bool,
     pub unused_qubit_removal: bool,
+    /// Apply exact-equivalence rewrites from the pinned QProof catalog.
+    pub proof_rewrites: bool,
 }
 
 impl Default for ReductionOperators {
@@ -53,6 +57,7 @@ impl Default for ReductionOperators {
         Self {
             operation_deletion: true,
             unused_qubit_removal: true,
+            proof_rewrites: false,
         }
     }
 }
@@ -115,6 +120,13 @@ pub enum ReductionKind {
     DeleteRange { start: usize, end: usize },
     DeleteOperation { index: usize },
     RemoveUnusedQubit { qubit: u32 },
+    ProofRewrite {
+        source_indices: [usize; 2],
+        rule_id: RuleId,
+        rule_version: u32,
+        catalog_revision: &'static str,
+        theorem_ref: &'static str,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -286,6 +298,151 @@ impl RunState<'_> {
     }
 }
 
+
+/// Whether the complete circuit is within the pinned QProof v1 context theorem scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProofContextStatus {
+    Verified,
+    Unavailable,
+}
+
+/// A deterministic local rewrite proposal backed by the pinned QProof catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProofRewriteCandidate {
+    pub source_indices: [usize; 2],
+    pub rule_id: RuleId,
+    pub rule_version: u32,
+    pub catalog_revision: &'static str,
+    pub theorem_ref: &'static str,
+    pub context_theorem_ref: &'static str,
+    pub replacement: GateOperation,
+}
+
+/// Result of scanning a circuit for QProof-backed local rewrite proposals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProofRewriteScan {
+    pub context_status: ProofContextStatus,
+    pub candidates: Vec<ProofRewriteCandidate>,
+}
+
+/// Generate proof-backed candidates without invoking an oracle or mutating the circuit.
+///
+/// Candidates are available only when the entire circuit is in QProof's currently
+/// formalized context subset. The caller must still run its failure oracle before
+/// accepting any candidate.
+pub fn proof_rewrite_candidates(circuit: &Circuit) -> Result<ProofRewriteScan, ShrinkError> {
+    circuit.validate()?;
+    if !supports_qproof_v1_context(circuit) {
+        return Ok(ProofRewriteScan {
+            context_status: ProofContextStatus::Unavailable,
+            candidates: Vec::new(),
+        });
+    }
+
+    let controlled = circuit.operations.iter().any(
+        |operation| matches!(operation, Operation::Gate(gate) if !gate.controls.is_empty()),
+    );
+    let mut candidates = Vec::new();
+
+    for index in 0..circuit.operations.len().saturating_sub(1) {
+        let (Operation::Gate(left), Operation::Gate(right)) =
+            (&circuit.operations[index], &circuit.operations[index + 1])
+        else {
+            continue;
+        };
+        if left.targets.len() != 1
+            || right.targets.len() != 1
+            || left.targets[0] != right.targets[0]
+            || left.controls != right.controls
+            || !left.params.is_empty()
+            || !right.params.is_empty()
+        {
+            continue;
+        }
+
+        let (Some(left_symbol), Some(right_symbol)) =
+            (qproof_gate_symbol(left.gate), qproof_gate_symbol(right.gate))
+        else {
+            continue;
+        };
+        let Some((descriptor, replacement_symbol)) = match_pattern(left_symbol, right_symbol)
+        else {
+            continue;
+        };
+        let Some(replacement_gate) = qci_gate(replacement_symbol) else {
+            continue;
+        };
+        let context_theorem_ref = if controlled {
+            descriptor.controlled_circuit_context_theorem_ref
+        } else {
+            descriptor.circuit_context_theorem_ref
+        };
+        if context_theorem_ref.is_empty() {
+            continue;
+        }
+
+        let mut replacement = GateOperation::new(replacement_gate, vec![left.targets[0]]);
+        replacement.controls = left.controls.clone();
+        candidates.push(ProofRewriteCandidate {
+            source_indices: [index, index + 1],
+            rule_id: descriptor.id,
+            rule_version: descriptor.version,
+            catalog_revision: quantulate_x_qproof_catalog::CATALOG_REVISION,
+            theorem_ref: descriptor.theorem_ref,
+            context_theorem_ref,
+            replacement,
+        });
+    }
+
+    Ok(ProofRewriteScan {
+        context_status: ProofContextStatus::Verified,
+        candidates,
+    })
+}
+
+fn supports_qproof_v1_context(circuit: &Circuit) -> bool {
+    circuit.num_qubits > 0
+        && circuit.num_clbits == 0
+        && circuit.required_features.is_empty()
+        && circuit.optional_features.is_empty()
+        && circuit.operations.iter().all(|operation| {
+            let Operation::Gate(gate) = operation else {
+                return false;
+            };
+            gate.targets.len() == 1
+                && gate.params.is_empty()
+                && matches!(
+                    gate.gate,
+                    Gate::I | Gate::X | Gate::Y | Gate::Z | Gate::H | Gate::S | Gate::Sdg
+                )
+        })
+}
+
+fn qproof_gate_symbol(gate: Gate) -> Option<GateSymbol> {
+    Some(match gate {
+        Gate::I => GateSymbol::I,
+        Gate::X => GateSymbol::X,
+        Gate::Y => GateSymbol::Y,
+        Gate::Z => GateSymbol::Z,
+        Gate::H => GateSymbol::H,
+        Gate::S => GateSymbol::S,
+        Gate::Sdg => GateSymbol::Sdg,
+        _ => return None,
+    })
+}
+
+fn qci_gate(gate: GateSymbol) -> Option<Gate> {
+    Some(match gate {
+        GateSymbol::I => Gate::I,
+        GateSymbol::X => Gate::X,
+        GateSymbol::Y => Gate::Y,
+        GateSymbol::Z => Gate::Z,
+        GateSymbol::H => Gate::H,
+        GateSymbol::S => Gate::S,
+        GateSymbol::Sdg => Gate::Sdg,
+    })
+}
+
 /// Shrinks a QCI 1.0 straight-line circuit while preserving the caller's FAIL outcome.
 ///
 /// Range deletion is a search heuristic. A completed result additionally checks every
@@ -438,6 +595,50 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
                             stop_to_termination(reason),
                             state,
                         ));
+                    }
+                }
+            }
+            if changed {
+                continue;
+            }
+        }
+
+        if state.config.operators.proof_rewrites {
+            let scan = proof_rewrite_candidates(&current)?;
+            if scan.context_status == ProofContextStatus::Verified {
+                for proposal in scan.candidates {
+                    let [start, end] = proposal.source_indices;
+                    let mut candidate = current.clone();
+                    candidate.operations.splice(
+                        start..=end,
+                        [Operation::Gate(proposal.replacement.clone())],
+                    );
+                    let reduction = ReductionKind::ProofRewrite {
+                        source_indices: proposal.source_indices,
+                        rule_id: proposal.rule_id,
+                        rule_version: proposal.rule_version,
+                        catalog_revision: proposal.catalog_revision,
+                        theorem_ref: proposal.context_theorem_ref,
+                    };
+                    match state.test_candidate(&candidate, reduction) {
+                        Ok(OracleOutcome::Fail) => {
+                            current = candidate;
+                            changed = true;
+                            break;
+                        }
+                        Ok(OracleOutcome::Pass) => {}
+                        Ok(OracleOutcome::Inconclusive { .. }) => unresolved = true,
+                        Err(reason) => {
+                            return Ok(finish(
+                                current,
+                                original_fingerprint,
+                                Some(OracleOutcome::Fail),
+                                Some(OracleOutcome::Fail),
+                                CompletionStatus::Incomplete,
+                                stop_to_termination(reason),
+                                state,
+                            ));
+                        }
                     }
                 }
             }
