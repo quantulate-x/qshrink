@@ -1375,8 +1375,12 @@ mod tests {
     #[test]
     fn proof_rewrite_rejects_candidate_when_failure_is_not_preserved() {
         let mut circuit = Circuit::new(1);
-        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
-        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
         let mut oracle = |candidate: &Circuit| {
             if candidate.operations.len() == 2 {
                 OracleOutcome::Fail
