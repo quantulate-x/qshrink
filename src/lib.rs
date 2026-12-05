@@ -1320,6 +1320,7 @@ mod tests {
     #[test]
     fn proof_rewrite_scan_reports_unsupported_context_as_unavailable() {
         let mut circuit = Circuit::new(1);
+        circuit.num_clbits = 1;
         circuit.operations.push(Operation::Measure {
             qubit: 0,
             target: 0,
