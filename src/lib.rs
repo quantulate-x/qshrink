@@ -117,9 +117,16 @@ pub enum TerminationReason {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReductionKind {
     Baseline,
-    DeleteRange { start: usize, end: usize },
-    DeleteOperation { index: usize },
-    RemoveUnusedQubit { qubit: u32 },
+    DeleteRange {
+        start: usize,
+        end: usize,
+    },
+    DeleteOperation {
+        index: usize,
+    },
+    RemoveUnusedQubit {
+        qubit: u32,
+    },
     ProofRewrite {
         source_indices: [usize; 2],
         rule_id: RuleId,
@@ -299,7 +306,6 @@ impl RunState<'_> {
     }
 }
 
-
 /// Whether the complete circuit is within the pinned QProof v1 context theorem scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProofContextStatus {
@@ -341,9 +347,10 @@ pub fn proof_rewrite_candidates(circuit: &Circuit) -> Result<ProofRewriteScan, S
         });
     }
 
-    let controlled = circuit.operations.iter().any(
-        |operation| matches!(operation, Operation::Gate(gate) if !gate.controls.is_empty()),
-    );
+    let controlled = circuit
+        .operations
+        .iter()
+        .any(|operation| matches!(operation, Operation::Gate(gate) if !gate.controls.is_empty()));
     let mut candidates = Vec::new();
 
     for index in 0..circuit.operations.len().saturating_sub(1) {
@@ -362,9 +369,10 @@ pub fn proof_rewrite_candidates(circuit: &Circuit) -> Result<ProofRewriteScan, S
             continue;
         }
 
-        let (Some(left_symbol), Some(right_symbol)) =
-            (qproof_gate_symbol(left.gate), qproof_gate_symbol(right.gate))
-        else {
+        let (Some(left_symbol), Some(right_symbol)) = (
+            qproof_gate_symbol(left.gate),
+            qproof_gate_symbol(right.gate),
+        ) else {
             continue;
         };
         let Some((descriptor, replacement_symbol)) = match_pattern(left_symbol, right_symbol)
@@ -612,10 +620,9 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
                 for proposal in scan.candidates {
                     let [start, end] = proposal.source_indices;
                     let mut candidate = current.clone();
-                    candidate.operations.splice(
-                        start..=end,
-                        [Operation::Gate(proposal.replacement.clone())],
-                    );
+                    candidate
+                        .operations
+                        .splice(start..=end, [Operation::Gate(proposal.replacement.clone())]);
                     let reduction = ReductionKind::ProofRewrite {
                         source_indices: proposal.source_indices,
                         rule_id: proposal.rule_id,
@@ -1252,10 +1259,18 @@ mod tests {
     #[test]
     fn proof_rewrite_scan_uses_the_shared_qproof_catalog() {
         let mut circuit = Circuit::new(2);
-        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
-        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
-        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::S, vec![1])));
-        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::S, vec![1])));
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::S, vec![1])));
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::S, vec![1])));
 
         let scan = proof_rewrite_candidates(&circuit).unwrap();
         assert_eq!(scan.context_status, ProofContextStatus::Verified);
@@ -1278,9 +1293,15 @@ mod tests {
     fn proof_rewrite_scan_preserves_identical_positive_and_negative_controls() {
         let mut circuit = Circuit::new(3);
         let mut first = GateOperation::new(Gate::X, vec![0]);
-        first.controls.push(Control { qubit: 1, value: true });
-        first.controls.push(Control { qubit: 2, value: false });
-        let mut second = first.clone();
+        first.controls.push(Control {
+            qubit: 1,
+            value: true,
+        });
+        first.controls.push(Control {
+            qubit: 2,
+            value: false,
+        });
+        let second = first.clone();
         circuit.operations.push(Operation::Gate(first));
         circuit.operations.push(Operation::Gate(second));
 
@@ -1291,7 +1312,9 @@ mod tests {
         assert_eq!(scan.candidates[0].replacement.controls.len(), 2);
         assert!(scan.candidates[0].replacement.controls[0].value);
         assert!(!scan.candidates[0].replacement.controls[1].value);
-        assert!(scan.candidates[0].context_theorem_ref.contains("controlled"));
+        assert!(scan.candidates[0]
+            .context_theorem_ref
+            .contains("controlled"));
     }
 
     #[test]
@@ -1310,8 +1333,12 @@ mod tests {
     #[test]
     fn proof_rewrite_is_accepted_only_after_failure_oracle_returns_fail() {
         let mut circuit = Circuit::new(1);
-        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
-        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
         let mut oracle = |_candidate: &Circuit| OracleOutcome::Fail;
         let result = shrink(ShrinkRequest {
             circuit: &circuit,
