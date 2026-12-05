@@ -1406,6 +1406,40 @@ mod tests {
     }
 
     #[test]
+    fn shrink_reports_unavailable_proof_context_without_claiming_proof_coverage() {
+        let mut circuit = Circuit::new(1);
+        circuit.num_clbits = 1;
+        circuit.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        let mut oracle = |_candidate: &Circuit| OracleOutcome::Fail;
+        let result = shrink(ShrinkRequest {
+            circuit: &circuit,
+            oracle: &mut oracle,
+            config: ShrinkConfig {
+                operators: ReductionOperators {
+                    operation_deletion: false,
+                    unused_qubit_removal: false,
+                    proof_rewrites: true,
+                },
+                ..ShrinkConfig::default()
+            },
+            cancellation: None,
+        })
+        .unwrap();
+
+        assert_eq!(
+            result.proof_context_status,
+            Some(ProofContextStatus::Unavailable)
+        );
+        assert!(result.proof_catalog_revision.is_some());
+        assert_eq!(result.oracle_calls, 1);
+        assert_eq!(result.status, CompletionStatus::OneMinimal);
+    }
+
+    #[test]
     fn proof_rewrite_rejects_candidate_when_failure_is_not_preserved() {
         let mut circuit = Circuit::new(1);
         circuit
