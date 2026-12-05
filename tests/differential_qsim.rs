@@ -1,8 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use quosep_qci::{
-    Circuit, Control, Gate, GateOperation, Operation, Parameter, ParameterType,
-};
+use quosep_qci::{Circuit, Control, Gate, GateOperation, Operation, Parameter, ParameterType};
 use quosep_qshrink::{
     shrink, CompletionStatus, FailureOracle, OracleMetadata, OracleOutcome, ShrinkConfig,
     ShrinkRequest,
