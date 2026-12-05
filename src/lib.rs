@@ -327,7 +327,7 @@ pub struct ProofRewriteCandidate {
 }
 
 /// Result of scanning a circuit for QProof-backed local rewrite proposals.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProofRewriteScan {
     pub context_status: ProofContextStatus,
     pub candidates: Vec<ProofRewriteCandidate>,
