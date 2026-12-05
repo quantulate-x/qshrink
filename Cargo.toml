@@ -6,7 +6,7 @@ description = "Failure-preserving quantum circuit shrinking for Quantulate-X"
 
 [dependencies]
 quantulate-x-qci = { git = "https://github.com/quantulate-x/qci", rev = "b2e271783bd74fdbdab45001892e1e78ffbc14de", default-features = false }
-quantulate-x-qproof-catalog = { git = "https://github.com/quantulate-x/qproof", rev = "41052b302702683631adcfedce1253d2185d2e20" }
+quantulate-x-qproof-catalog = { git = "https://github.com/quantulate-x/qproof", rev = "7b513c301898746619b79efb2e2cab9d83ce680c" }
 sha2 = "0.10"
 thiserror = "2"
 
