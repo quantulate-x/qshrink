@@ -1,10 +1,10 @@
-# Quantulate-X QShrink
+# Quosep QShrink
 
 QShrink minimizes QCI circuits while preserving a caller-defined failure oracle. It now has an opt-in proof-aware reduction family backed by the shared QProof v1 catalog. These rewrites remain separate from ordinary deletion and still require the failure oracle to reproduce FAIL.
 
 ## Current status
 
-<https://github.com/quantulate-x/qshrink/actions/runs/47481212100> — Rust CI passes formatting, Clippy with warnings denied, and all-target tests, including proof-backed rewrite, controlled-gate, oracle-gating, and unsupported-context cases.
+<https://github.com/quosep/qshrink/actions/runs/47481212100> — Rust CI passes formatting, Clippy with warnings denied, and all-target tests, including proof-backed rewrite, controlled-gate, oracle-gating, and unsupported-context cases.
 
 A sample regression fixture is available at [fixtures/differential/qsim-injected-mismatch.toml](fixtures/differential/qsim-injected-mismatch.toml).
 
