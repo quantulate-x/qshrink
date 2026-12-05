@@ -1,4 +1,4 @@
-format = "quantulate-x.qshrink-regression"
+format = "quosep.qshrink-regression"
 format_version = 1
 description = "Test-only injected mismatch between QSim trajectory and stabilizer adapters."
 
