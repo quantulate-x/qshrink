@@ -173,6 +173,8 @@ pub struct ShrinkResult {
     pub inconclusive_candidates: usize,
     pub elapsed: Duration,
     pub trace: Vec<TraceEntry>,
+    /// Context eligibility observed when the proof-rewrite operator was enabled.
+    pub proof_context_status: Option<ProofContextStatus>,
 }
 
 #[derive(Debug, Error)]
@@ -198,6 +200,7 @@ struct RunState<'a> {
     rejected_candidates: usize,
     inconclusive_candidates: usize,
     trace: Vec<TraceEntry>,
+    proof_context_status: Option<ProofContextStatus>,
     original_num_qubits: u32,
     original_operation_count: usize,
 }
@@ -474,6 +477,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
         rejected_candidates: 0,
         inconclusive_candidates: 0,
         trace: Vec::new(),
+        proof_context_status: None,
         original_num_qubits,
         original_operation_count,
     };
@@ -616,6 +620,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
 
         if state.config.operators.proof_rewrites {
             let scan = proof_rewrite_candidates(&current)?;
+            state.proof_context_status = Some(scan.context_status);
             if scan.context_status == ProofContextStatus::Verified {
                 for proposal in scan.candidates {
                     let [start, end] = proposal.source_indices;
@@ -808,6 +813,7 @@ fn finish(
         inconclusive_candidates: state.inconclusive_candidates,
         elapsed,
         trace: state.trace,
+        proof_context_status: state.proof_context_status,
     }
 }
 
@@ -1358,6 +1364,7 @@ mod tests {
 
         assert_eq!(result.status, CompletionStatus::OneMinimal);
         assert_eq!(result.oracle_calls, 2);
+        assert_eq!(result.proof_context_status, Some(ProofContextStatus::Verified));
         assert_eq!(result.circuit.operations.len(), 1);
         assert!(matches!(
             &result.circuit.operations[0],
