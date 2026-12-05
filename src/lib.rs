@@ -1378,7 +1378,10 @@ mod tests {
 
         assert_eq!(result.status, CompletionStatus::OneMinimal);
         assert_eq!(result.oracle_calls, 2);
-        assert_eq!(result.proof_context_status, Some(ProofContextStatus::Verified));
+        assert_eq!(
+            result.proof_context_status,
+            Some(ProofContextStatus::Verified)
+        );
         assert_eq!(
             result.proof_catalog_revision,
             Some(quantulate_x_qproof_catalog::CATALOG_REVISION)
