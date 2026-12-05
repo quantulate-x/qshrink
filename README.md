@@ -1,6 +1,6 @@
 # Quantulate-X QShrink
 
-QShrink minimizes QCI circuits while preserving a caller-defined failure oracle.
+QShrink minimizes QCI circuits while preserving a caller-defined failure oracle. A planned optional extension will add QProof-backed semantics-preserving rewrite reductions; these will remain separate from ordinary deletion and will still require the failure oracle to reproduce FAIL.
 
 ## Current status
 
