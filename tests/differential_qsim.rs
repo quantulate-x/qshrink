@@ -1,13 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use quantulate_x_qci::{
+use quosep_qci::{
     Circuit, Control, Gate, GateOperation, Operation, Parameter, ParameterType,
 };
-use quantulate_x_qshrink::{
+use quosep_qshrink::{
     shrink, CompletionStatus, FailureOracle, OracleMetadata, OracleOutcome, ShrinkConfig,
     ShrinkRequest,
 };
-use quantulate_x_qsim::{run_trajectory, StabilizerSimulator};
+use quosep_qsim::{run_trajectory, StabilizerSimulator};
 use sha2::{Digest, Sha256};
 
 type Distribution = BTreeMap<Vec<bool>, f64>;
@@ -301,7 +301,7 @@ fn qsim_differential_fixture_reproduces_and_shrinks_a_mismatch() {
     .expect("regression fixture must parse as TOML");
     assert_eq!(
         string(required(&fixture, "format")),
-        "quantulate-x.qshrink-regression"
+        "quosep.qshrink-regression"
     );
     assert_eq!(integer(required(&fixture, "format_version")), 1);
 
