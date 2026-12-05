@@ -175,6 +175,8 @@ pub struct ShrinkResult {
     pub trace: Vec<TraceEntry>,
     /// Context eligibility observed when the proof-rewrite operator was enabled.
     pub proof_context_status: Option<ProofContextStatus>,
+    pub proof_catalog_revision: Option<&'static str>,
+    pub proof_catalog_source_revision: Option<&'static str>,
 }
 
 #[derive(Debug, Error)]
@@ -792,6 +794,16 @@ fn finish(
     let final_num_qubits = circuit.num_qubits;
     let final_operation_count = circuit.operations.len();
     let elapsed = state.started.elapsed();
+    let proof_catalog_revision = state
+        .config
+        .operators
+        .proof_rewrites
+        .then_some(quantulate_x_qproof_catalog::CATALOG_REVISION);
+    let proof_catalog_source_revision = state
+        .config
+        .operators
+        .proof_rewrites
+        .then_some(QPROOF_CATALOG_SOURCE_REVISION);
     ShrinkResult {
         circuit,
         algorithm_version: SHRINK_ALGORITHM_VERSION,
@@ -814,6 +826,8 @@ fn finish(
         elapsed,
         trace: state.trace,
         proof_context_status: state.proof_context_status,
+        proof_catalog_revision,
+        proof_catalog_source_revision,
     }
 }
 
@@ -1365,6 +1379,14 @@ mod tests {
         assert_eq!(result.status, CompletionStatus::OneMinimal);
         assert_eq!(result.oracle_calls, 2);
         assert_eq!(result.proof_context_status, Some(ProofContextStatus::Verified));
+        assert_eq!(
+            result.proof_catalog_revision,
+            Some(quantulate_x_qproof_catalog::CATALOG_REVISION)
+        );
+        assert_eq!(
+            result.proof_catalog_source_revision,
+            Some(QPROOF_CATALOG_SOURCE_REVISION)
+        );
         assert_eq!(result.circuit.operations.len(), 1);
         assert!(matches!(
             &result.circuit.operations[0],
