@@ -314,7 +314,7 @@ pub enum ProofContextStatus {
 }
 
 /// A deterministic local rewrite proposal backed by the pinned QProof catalog.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProofRewriteCandidate {
     pub source_indices: [usize; 2],
     pub rule_id: RuleId,
