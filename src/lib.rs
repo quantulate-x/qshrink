@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use quantulate_x_qci::{Circuit, Control, Gate, GateOperation, Operation, ValidationError};
-use quantulate_x_qproof_catalog::{match_pattern, GateSymbol, RuleId, RULES_V1};
+use quantulate_x_qproof_catalog::{match_pattern, GateSymbol, RuleId};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -125,6 +125,7 @@ pub enum ReductionKind {
         rule_id: RuleId,
         rule_version: u32,
         catalog_revision: &'static str,
+        source_revision: &'static str,
         theorem_ref: &'static str,
     },
 }
@@ -313,6 +314,7 @@ pub struct ProofRewriteCandidate {
     pub rule_id: RuleId,
     pub rule_version: u32,
     pub catalog_revision: &'static str,
+    pub source_revision: &'static str,
     pub theorem_ref: &'static str,
     pub context_theorem_ref: &'static str,
     pub replacement: GateOperation,
@@ -388,6 +390,7 @@ pub fn proof_rewrite_candidates(circuit: &Circuit) -> Result<ProofRewriteScan, S
             rule_id: descriptor.id,
             rule_version: descriptor.version,
             catalog_revision: quantulate_x_qproof_catalog::CATALOG_REVISION,
+            source_revision: QPROOF_CATALOG_SOURCE_REVISION,
             theorem_ref: descriptor.theorem_ref,
             context_theorem_ref,
             replacement,
@@ -618,6 +621,7 @@ pub fn shrink(request: ShrinkRequest<'_>) -> Result<ShrinkResult, ShrinkError> {
                         rule_id: proposal.rule_id,
                         rule_version: proposal.rule_version,
                         catalog_revision: proposal.catalog_revision,
+                        source_revision: proposal.source_revision,
                         theorem_ref: proposal.context_theorem_ref,
                     };
                     match state.test_candidate(&candidate, reduction) {
@@ -1243,6 +1247,135 @@ mod tests {
                 _ => prop_assert!(false, "the sentinel T gate must remain"),
             }
         }
+    }
+
+    #[test]
+    fn proof_rewrite_scan_uses_the_shared_qproof_catalog() {
+        let mut circuit = Circuit::new(2);
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::S, vec![1])));
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::S, vec![1])));
+
+        let scan = proof_rewrite_candidates(&circuit).unwrap();
+        assert_eq!(scan.context_status, ProofContextStatus::Verified);
+        assert_eq!(scan.candidates.len(), 2);
+        assert_eq!(scan.candidates[0].rule_id, RuleId::PauliXInvolution);
+        assert_eq!(scan.candidates[0].replacement.gate, Gate::I);
+        assert_eq!(scan.candidates[1].rule_id, RuleId::PhaseSSquareZ);
+        assert_eq!(scan.candidates[1].replacement.gate, Gate::Z);
+        assert_eq!(
+            scan.candidates[0].catalog_revision,
+            quantulate_x_qproof_catalog::CATALOG_REVISION
+        );
+        assert_eq!(
+            scan.candidates[0].source_revision,
+            QPROOF_CATALOG_SOURCE_REVISION
+        );
+    }
+
+    #[test]
+    fn proof_rewrite_scan_preserves_identical_positive_and_negative_controls() {
+        let mut circuit = Circuit::new(3);
+        let mut first = GateOperation::new(Gate::X, vec![0]);
+        first.controls.push(Control { qubit: 1, value: true });
+        first.controls.push(Control { qubit: 2, value: false });
+        let mut second = first.clone();
+        second.op_id = None;
+        circuit.operations.push(Operation::Gate(first));
+        circuit.operations.push(Operation::Gate(second));
+
+        let scan = proof_rewrite_candidates(&circuit).unwrap();
+        assert_eq!(scan.context_status, ProofContextStatus::Verified);
+        assert_eq!(scan.candidates.len(), 1);
+        assert_eq!(scan.candidates[0].replacement.gate, Gate::I);
+        assert_eq!(scan.candidates[0].replacement.controls.len(), 2);
+        assert_eq!(scan.candidates[0].replacement.controls[0].value, true);
+        assert_eq!(scan.candidates[0].replacement.controls[1].value, false);
+        assert!(scan.candidates[0].context_theorem_ref.contains("controlled"));
+    }
+
+    #[test]
+    fn proof_rewrite_scan_reports_unsupported_context_as_unavailable() {
+        let mut circuit = Circuit::new(1);
+        circuit.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        let scan = proof_rewrite_candidates(&circuit).unwrap();
+        assert_eq!(scan.context_status, ProofContextStatus::Unavailable);
+        assert!(scan.candidates.is_empty());
+    }
+
+    #[test]
+    fn proof_rewrite_is_accepted_only_after_failure_oracle_returns_fail() {
+        let mut circuit = Circuit::new(1);
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        let mut oracle = |_candidate: &Circuit| OracleOutcome::Fail;
+        let result = shrink(ShrinkRequest {
+            circuit: &circuit,
+            oracle: &mut oracle,
+            config: ShrinkConfig {
+                operators: ReductionOperators {
+                    operation_deletion: false,
+                    unused_qubit_removal: false,
+                    proof_rewrites: true,
+                },
+                ..ShrinkConfig::default()
+            },
+            cancellation: None,
+        })
+        .unwrap();
+
+        assert_eq!(result.status, CompletionStatus::OneMinimal);
+        assert_eq!(result.oracle_calls, 2);
+        assert_eq!(result.circuit.operations.len(), 1);
+        assert!(matches!(
+            &result.circuit.operations[0],
+            Operation::Gate(gate) if gate.gate == Gate::I
+        ));
+        assert!(result.trace.iter().any(|entry| matches!(
+            &entry.reduction,
+            ReductionKind::ProofRewrite {
+                rule_id: RuleId::PauliXInvolution,
+                rule_version: 1,
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn proof_rewrite_rejects_candidate_when_failure_is_not_preserved() {
+        let mut circuit = Circuit::new(1);
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        let mut oracle = |candidate: &Circuit| {
+            if candidate.operations.len() == 2 {
+                OracleOutcome::Fail
+            } else {
+                OracleOutcome::Pass
+            }
+        };
+        let result = shrink(ShrinkRequest {
+            circuit: &circuit,
+            oracle: &mut oracle,
+            config: ShrinkConfig {
+                operators: ReductionOperators {
+                    operation_deletion: false,
+                    unused_qubit_removal: false,
+                    proof_rewrites: true,
+                },
+                ..ShrinkConfig::default()
+            },
+            cancellation: None,
+        })
+        .unwrap();
+
+        assert_eq!(result.status, CompletionStatus::OneMinimal);
+        assert_eq!(result.circuit.operations.len(), 2);
+        assert_eq!(result.accepted_candidates, 0);
     }
 
     #[test]
